@@ -122,6 +122,7 @@ export class GameSimulation {
     this.manualTarget = null;
     this.manualWaypoint = null;
     this.hoverEntity = null;
+    this.trackedContractId = null;
 
     this.stationTurretCooldown = 0;
     this.eventTimer = 18;
@@ -401,6 +402,7 @@ export class GameSimulation {
   abandonContract(contractId) {
     this.profile.activeContracts = this.profile.activeContracts.filter((c) => c.id !== contractId);
     this.anomalies = this.anomalies.filter((a) => a.contractId !== contractId);
+    if (this.trackedContractId === contractId) this.trackedContractId = null;
     this.saveProfile();
   }
 
@@ -488,6 +490,9 @@ export class GameSimulation {
     audio.playWarpComplete();
 
     this.profile.activeContracts = this.profile.activeContracts.filter((c) => c.id !== contract.id);
+    if (this.trackedContractId === contract.id) {
+      this.trackedContractId = null;
+    }
     if (this.profile.availableContracts.length < 2) {
       this.refreshContracts(false);
     }
@@ -499,42 +504,53 @@ export class GameSimulation {
     const c = this.profile.activeContracts.find((x) => x.id === contractId);
     if (!c) return;
 
+    // Toggle tracking off if already tracking this contract
+    if (this.trackedContractId === contractId) {
+      this.trackedContractId = null;
+      this.manualTarget = null;
+      this.showToast(`📍 의뢰 추적 해제: ${c.title}`);
+      audio.playChime(420, 0.08, 0.03);
+      return;
+    }
+
+    this.trackedContractId = contractId;
+    this.manualWaypoint = null;
+    this.manualTarget = null;
+
     if (c.type === 'bounty') {
-      const target = this.ships.find((s) => s.contractId === c.id);
-      if (target) {
-        this.manualTarget = { type: 'ship', id: target.id };
-        this.manualWaypoint = null;
-        this.showToast(`🎯 현상수배 대상 [${c.targetName}] 추적 시작!`);
-      }
+      this.ensureContractWorldTargets();
+      this.showToast(`🎯 추적 활성화: 현상수배 [${c.targetName}]`);
     } else if (c.type === 'recovery') {
       if (c.progress >= c.goal) {
-        this.showToast('📦 블랙박스 회수 완료 상태입니다! [4] 워프 귀환하세요.');
+        this.showToast('📦 블랙박스 회수 완료! [4] 워프 귀환으로 복귀하세요');
       } else {
-        const box = this.anomalies.find((a) => a.contractId === c.id);
-        if (box) {
-          this.manualTarget = { type: 'anomaly', id: box.id };
-          this.manualWaypoint = null;
-          this.showToast('📦 블랙박스 신호 위치로 이동합니다!');
-        }
+        this.ensureContractWorldTargets();
+        this.showToast('🎯 추적 활성화: 블랙박스 신호로 이동');
       }
     } else if (c.type === 'escort') {
-      const trader = this.ships.find((s) => s.role === 'trader');
-      if (trader) {
-        this.manualTarget = { type: 'ship', id: trader.id };
-        this.manualWaypoint = null;
-        this.showToast(`🚚 ${trader.callsign} 호위 합류!`);
-      }
+      this.showToast('🎯 추적 활성화: AI 상단 밀착 호위');
     } else if (c.type === 'order') {
-      const matchingAst = this.asteroids
-        .filter((a) => a.itemId === c.itemId)
-        .sort((a, b) => dist(a, this.player) - dist(b, this.player))[0];
-      if (matchingAst) {
-        this.manualTarget = { type: 'asteroid', id: matchingAst.id };
-        this.manualWaypoint = null;
-        this.showToast(`⛏ ${LOOT_ITEMS[c.itemId].name} 소행성으로 이동합니다!`);
+      const ore = LOOT_ITEMS[c.itemId];
+      // Ensure at least one matching ore asteroid exists in the current sector
+      const exists = this.asteroids.some((a) => a.itemId === c.itemId);
+      if (!exists) {
+        this.asteroids.push({
+          id: uid(),
+          kind: 'asteroid',
+          sprite: 'asteroid_common',
+          x: clamp(this.player.x + randRange(-260, 260), 180, WORLD_WIDTH - 180),
+          y: clamp(this.player.y + randRange(-220, 220), 160, WORLD_HEIGHT - 160),
+          radius: 18,
+          rot: randRange(0, Math.PI * 2),
+          rotSpeed: 0.1,
+          itemId: c.itemId,
+          charges: 2,
+          maxCharges: 2,
+        });
       }
+      this.showToast(`🎯 추적 활성화: ${ore.name} 우선 채굴`);
     }
-    audio.playChime(540, 0.09, 0.035);
+    audio.playChime(580, 0.1, 0.04);
   }
 
   // --- Cosmic Anomalies & Encounters ---
@@ -1862,7 +1878,56 @@ export class GameSimulation {
       if (dist(p, this.manualWaypoint) < 35) this.manualWaypoint = null;
     }
 
-    // 2. Preset autopilot logic
+    // 2. Active Tracked Contract autopilot override (continuous tracking!)
+    if (!desiredTarget && this.trackedContractId) {
+      const tc = this.profile.activeContracts.find((c) => c.id === this.trackedContractId);
+      if (!tc) {
+        this.trackedContractId = null;
+      } else if (tc.type === 'bounty') {
+        const target = this.ships.find((s) => s.contractId === tc.id);
+        if (target) {
+          desiredTarget = target;
+          orbitDist = stats.weapon.range * 0.7;
+          if (!p.warpActive) p.statusText = `🎯 수배 추적: ${tc.targetName}`;
+        }
+      } else if (tc.type === 'recovery') {
+        if (tc.progress >= tc.goal) {
+          desiredTarget = STATION_POS;
+          orbitDist = 110;
+          if (!p.warpActive) p.statusText = '📦 블랙박스 확보! [4] 워프 귀환하세요';
+        } else {
+          const box = this.anomalies.find((a) => a.contractId === tc.id);
+          if (box) {
+            desiredTarget = box;
+            orbitDist = 0;
+            if (!p.warpActive) p.statusText = '🎯 의뢰 추적: 블랙박스 회수 이동';
+          }
+        }
+      } else if (tc.type === 'escort') {
+        const trader = this.ships.find((s) => s.role === 'trader');
+        if (trader) {
+          desiredTarget = trader;
+          orbitDist = 72;
+          if (!p.warpActive) p.statusText = `🎯 상단 호위 추적 (${Math.floor(tc.progress)}/${tc.goal}s)`;
+        }
+      } else if (tc.type === 'order') {
+        if (cargoFull) {
+          desiredTarget = STATION_POS;
+          orbitDist = 110;
+          if (!p.warpActive) p.statusText = '📦 화물 만재! [4] 워프 귀환 권장';
+        } else {
+          const ast = this.findBestAsteroid(p, tc.itemId);
+          if (ast) {
+            desiredTarget = ast;
+            orbitDist = 62;
+            p.miningTargetId = ast.id;
+            this.tryMineAsteroid(p, ast, dt, stats);
+          }
+        }
+      }
+    }
+
+    // 3. Preset autopilot logic
     if (!desiredTarget) {
       const preset = this.profile.preset;
 
@@ -2624,12 +2689,29 @@ export class GameSimulation {
     return best;
   }
 
-  findBestAsteroid(origin) {
+  findBestAsteroid(origin, forcedItemId = null) {
+    // Prioritize ores needed by active Resource Order contracts for the player
+    const neededOres = new Set();
+    if (origin.isPlayer) {
+      if (forcedItemId) {
+        neededOres.add(forcedItemId);
+      } else {
+        for (const c of this.profile.activeContracts) {
+          if (c.type === 'order' && c.status === 'active') {
+            neededOres.add(c.itemId);
+          }
+        }
+      }
+    }
+
     let best = null;
     let bestScore = Infinity;
     for (const a of this.asteroids) {
       const d = dist(origin, a);
-      const bonus = a.kind === 'rich' ? 0.62 : a.kind === 'wreck' ? 0.78 : 1.0;
+      let bonus = a.kind === 'rich' ? 0.62 : a.kind === 'wreck' ? 0.78 : 1.0;
+      if (neededOres.has(a.itemId)) {
+        bonus *= forcedItemId ? 0.12 : 0.28;
+      }
       const score = d * bonus;
       if (score < bestScore) {
         bestScore = score;

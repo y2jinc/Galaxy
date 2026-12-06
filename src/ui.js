@@ -246,21 +246,23 @@ export class GameUI {
 
     this.el.missionTracker.classList.remove('hidden');
     const sig =
-      active.map((c) => `${c.id}:${Math.floor(c.progress)}`).join('|') + `#anom:${encounterCount}`;
+      active.map((c) => `${c.id}:${Math.floor(c.progress)}`).join('|') +
+      `#trk:${sim.trackedContractId || 'none'}#anom:${encounterCount}`;
     if (sig === this.lastTrackerSignature) return;
     this.lastTrackerSignature = sig;
 
     const contractsHtml = active
-      .map(
-        (c) => `
-        <div class="tracker-item" data-focus-contract="${c.id}" title="클릭하면 목표 위치로 이동합니다">
+      .map((c) => {
+        const isTracking = sim.trackedContractId === c.id;
+        return `
+        <div class="tracker-item ${isTracking ? 'tracking' : ''}" data-focus-contract="${c.id}" title="${isTracking ? '클릭하면 추적을 해제합니다' : '클릭하면 목표를 계속 추적합니다'}">
           <div class="tracker-top">
             <span>${c.icon} ${c.title}</span>
-            <span style="color:#6be3d4; font-size:10.5px;">📍추적</span>
+            <span class="track-pill ${isTracking ? 'active' : ''}">${isTracking ? '🎯 추적 중' : '📍 추적'}</span>
           </div>
           <div class="tracker-prog">${this.formatContractProgress(c)}</div>
-        </div>`
-      )
+        </div>`;
+      })
       .join('');
 
     const anomHtml =
@@ -639,6 +641,15 @@ export class GameUI {
     const sectorHtml = Object.values(SECTORS)
       .map((sec) => {
         const locked = sec.tier > 1 && !unlocks.advancedSectors;
+        const uniqueOres = [...new Set(sec.orePool)];
+        const oreTags = uniqueOres
+          .map((id) => {
+            const it = LOOT_ITEMS[id];
+            return `<span class="ore-tag" style="color:${it.color}; border-color:${it.color}44;">${it.name}</span>`;
+          })
+          .join('');
+        const richItem = LOOT_ITEMS[sec.richOre];
+        const richTag = `<span class="ore-tag" style="color:${richItem.color}; border-color:${richItem.color}66;">✨ ${richItem.name}</span>`;
         return `
         <div class="sector-card ${this.selectedSectorId === sec.id ? 'selected' : ''} ${locked ? 'locked' : ''}" data-sector="${sec.id}" data-locked="${locked ? '1' : '0'}">
           <div class="sector-top">
@@ -646,6 +657,7 @@ export class GameUI {
             <span style="color:${sec.tier === 3 ? '#e86a73' : sec.tier === 2 ? '#f2c46d' : '#6be3d4'}">${locked ? '튜토리얼 완료 시 해금' : `${sec.stars} ${sec.riskLabel}`}</span>
           </div>
           <div class="sector-desc">${sec.desc}</div>
+          <div class="sector-ores"><span class="ore-lbl">획득 광물:</span> ${oreTags} ${richTag}</div>
         </div>`;
       })
       .join('');

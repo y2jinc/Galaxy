@@ -269,11 +269,54 @@ html, body {
   border: 1px solid var(--border);
   padding: 7px 9px;
   cursor: pointer;
-  transition: border-color 0.15s;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
 }
 
 .tracker-item:hover {
   border-color: var(--cyan);
+}
+
+.tracker-item.tracking {
+  border: 2px solid var(--cyan);
+  background: rgba(107, 227, 212, 0.13);
+  box-shadow: 0 0 12px rgba(107, 227, 212, 0.22);
+}
+
+.track-pill {
+  font-size: 10px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-hi);
+  color: var(--muted);
+  background: #0d152a;
+  white-space: nowrap;
+}
+
+.track-pill.active {
+  border-color: var(--cyan);
+  background: rgba(107, 227, 212, 0.22);
+  color: #e9fffc;
+  font-weight: 700;
+}
+
+.sector-ores {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.ore-lbl {
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.ore-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  background: #0c1326;
+  border: 1px solid var(--border);
 }
 
 .tracker-top {
