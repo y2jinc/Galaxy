@@ -5,6 +5,7 @@ import {
   SECTORS,
   PRESETS,
   COMMUNITY_LEVELS,
+  FACTIONS,
   TUTORIAL_STEPS,
 } from './data.js';
 import { audio } from './audio.js';
@@ -17,6 +18,8 @@ export class GameUI {
     this.selectedSectorId = sim.profile.sectorId;
     this.lastLogSignature = '';
     this.lastTutSignature = '';
+    this.lastTrackerSignature = '';
+    this.lastEncounterSignature = '';
     this.wasDocked = null;
 
     this.el = {
@@ -39,6 +42,7 @@ export class GameUI {
       barCargo: document.getElementById('bar-cargo'),
       valCargo: document.getElementById('val-cargo'),
       status: document.getElementById('hud-status'),
+      missionTracker: document.getElementById('mission-tracker'),
 
       rightCol: document.getElementById('hud-right-col'),
       commsLog: document.getElementById('comms-log'),
@@ -71,8 +75,12 @@ export class GameUI {
       stationBody: document.getElementById('station-body'),
       stationCredits: document.getElementById('station-credits'),
       inputCallsign: document.getElementById('input-callsign'),
+      tabContracts: document.getElementById('tab-contracts'),
       tabHangar: document.getElementById('tab-hangar'),
       tabCommunity: document.getElementById('tab-community'),
+
+      encounterModal: document.getElementById('encounter-modal'),
+      encounterCard: document.getElementById('encounter-card'),
     };
 
     this.bindEvents();
@@ -128,6 +136,7 @@ export class GameUI {
       btn.addEventListener('click', () => {
         const unlocks = this.sim.getUnlocks();
         const tab = btn.dataset.tab;
+        if (tab === 'contracts' && this.sim.profile.tutorialStep === 0) return;
         if (tab === 'hangar' && !unlocks.hangar) return;
         if (tab === 'community' && !unlocks.community) return;
         this.switchStationTab(tab);
@@ -137,7 +146,7 @@ export class GameUI {
     // Keyboard shortcuts 1~4 (respecting progressive unlocks)
     window.addEventListener('keydown', (e) => {
       if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
-      if (this.sim.docked) return;
+      if (this.sim.docked || this.sim.activeEncounter) return;
       const unlocks = this.sim.getUnlocks();
       if (e.key === '1' && unlocks.modesAndSkills) {
         this.sim.cycleMode();
@@ -206,6 +215,148 @@ export class GameUI {
     }
   }
 
+  formatContractProgress(c) {
+    if (c.type === 'recovery') {
+      return c.progress >= c.goal ? '✔ 회수 완료! [4] 워프 귀환 시 정산' : '📦 섹터의 블랙박스 신호로 이동';
+    }
+    if (c.type === 'escort') {
+      return `호위 진행 ${Math.floor(c.progress)}s / ${c.goal}s`;
+    }
+    if (c.type === 'bounty') {
+      return `수배범 격파 ${c.progress} / ${c.goal}`;
+    }
+    return `채굴 진행 ${c.progress} / ${c.goal}`;
+  }
+
+  updateMissionTracker() {
+    const sim = this.sim;
+    if (sim.docked) {
+      this.el.missionTracker.classList.add('hidden');
+      return;
+    }
+
+    const active = sim.profile.activeContracts;
+    const encounterCount = sim.anomalies.filter((a) => a.kind === 'encounter').length;
+    const showTracker = active.length > 0 || (encounterCount > 0 && sim.profile.tutorialStep >= 1);
+
+    if (!showTracker) {
+      this.el.missionTracker.classList.add('hidden');
+      return;
+    }
+
+    this.el.missionTracker.classList.remove('hidden');
+    const sig =
+      active.map((c) => `${c.id}:${Math.floor(c.progress)}`).join('|') + `#anom:${encounterCount}`;
+    if (sig === this.lastTrackerSignature) return;
+    this.lastTrackerSignature = sig;
+
+    const contractsHtml = active
+      .map(
+        (c) => `
+        <div class="tracker-item" data-focus-contract="${c.id}" title="클릭하면 목표 위치로 이동합니다">
+          <div class="tracker-top">
+            <span>${c.icon} ${c.title}</span>
+            <span style="color:#6be3d4; font-size:10.5px;">📍추적</span>
+          </div>
+          <div class="tracker-prog">${this.formatContractProgress(c)}</div>
+        </div>`
+      )
+      .join('');
+
+    const anomHtml =
+      encounterCount > 0
+        ? `<button class="anomaly-btn" id="btn-go-anomaly">❓ 미지 신호 ${encounterCount}개 포착 · 클릭해 조사 가기</button>`
+        : '';
+
+    this.el.missionTracker.innerHTML = `
+      <div class="panel-title" style="margin-bottom:2px;">진행 중인 의뢰 &amp; 신호</div>
+      ${contractsHtml}
+      ${anomHtml}
+    `;
+
+    this.el.missionTracker.querySelectorAll('[data-focus-contract]').forEach((el) => {
+      el.addEventListener('click', () => sim.focusContract(el.dataset.focusContract));
+    });
+
+    document.getElementById('btn-go-anomaly')?.addEventListener('click', () => {
+      sim.focusNearestAnomaly();
+    });
+  }
+
+  updateEncounterModal() {
+    const sim = this.sim;
+    const enc = sim.activeEncounter;
+    const res = sim.encounterResult;
+
+    const sig = enc
+      ? `enc:${enc.anomalyId}:${sim.profile.credits}`
+      : res
+      ? `res:${res.title}:${res.text}`
+      : 'none';
+
+    if (sig === this.lastEncounterSignature) return;
+    this.lastEncounterSignature = sig;
+
+    if (!enc && !res) {
+      this.el.encounterModal.classList.add('hidden');
+      return;
+    }
+
+    this.el.encounterModal.classList.remove('hidden');
+
+    if (enc) {
+      const tpl = enc.template;
+      const choicesHtml = tpl.choices
+        .map((ch) => {
+          const cantAfford = ch.cost && sim.profile.credits < ch.cost;
+          return `
+            <button class="enc-choice-btn" data-choice="${ch.id}" ${cantAfford ? 'disabled' : ''}>
+              <span class="enc-choice-label">${ch.label}</span>
+              <span class="enc-choice-hint">${cantAfford ? '크레딧 부족 · ' : ''}${ch.hint}</span>
+            </button>`;
+        })
+        .join('');
+
+      this.el.encounterCard.innerHTML = `
+        <div class="enc-header">
+          <div class="enc-icon">${tpl.icon}</div>
+          <div>
+            <div class="enc-title">${tpl.title}</div>
+            <div class="enc-sub">우주 조우 이벤트 · 선택하는 동안 선체는 안전하게 보호됩니다</div>
+          </div>
+        </div>
+        <div class="enc-desc">${tpl.desc}</div>
+        <div class="enc-choices">${choicesHtml}</div>
+      `;
+
+      this.el.encounterCard.querySelectorAll('[data-choice]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sim.resolveEncounterChoice(btn.dataset.choice);
+          this.lastEncounterSignature = '';
+          this.updateEncounterModal();
+        });
+      });
+    } else if (res) {
+      this.el.encounterCard.innerHTML = `
+        <div class="enc-header">
+          <div class="enc-icon">${res.icon}</div>
+          <div>
+            <div class="enc-title">${res.title} — 결과</div>
+            <div class="enc-sub">조사가 완료되었습니다</div>
+          </div>
+        </div>
+        <div class="enc-desc" style="border-color:${res.tone === 'warn' ? '#e86a73' : '#6be3d4'};">${res.text}</div>
+        <button id="btn-close-enc" class="primary-btn">확인 — 항해 계속하기</button>
+      `;
+
+      document.getElementById('btn-close-enc')?.addEventListener('click', () => {
+        sim.closeEncounterResult();
+        this.lastEncounterSignature = '';
+        this.updateEncounterModal();
+      });
+    }
+  }
+
   updateHUD() {
     const sim = this.sim;
     const p = sim.player;
@@ -249,6 +400,10 @@ export class GameUI {
       this.el.status.textContent = p.statusText;
     }
 
+    // Active contracts & anomaly quick-go panel
+    this.updateMissionTracker();
+    this.updateEncounterModal();
+
     // In-Space Tutorial Card
     if (!sim.docked && tutInfo) {
       const tutSig = `${tutInfo.step}|${tutInfo.progressText}`;
@@ -271,7 +426,7 @@ export class GameUI {
         .join('');
     }
 
-    // Toast (shift slightly below tutorial HUD when tutorial active)
+    // Toast
     if (sim.toast) {
       this.el.toast.textContent = sim.toast.text;
       this.el.toast.style.top = !sim.docked && tutInfo ? '156px' : '54px';
@@ -311,14 +466,12 @@ export class GameUI {
     this.el.actionRow.classList.toggle('cols-1', visibleCount === 1);
     this.el.actionRow.classList.toggle('cols-3', visibleCount === 3);
 
-    // Gentle pulse highlights on current tutorial target buttons
     const flags = sim.profile.tutorialFlags;
     this.el.actWarp.classList.toggle('tutorial-pulse', !sim.docked && step === 2 && !(p && p.warpActive));
     this.el.actMode.classList.toggle('tutorial-pulse', !sim.docked && step === 5 && !flags.switchedMode);
     this.el.actSkill.classList.toggle('tutorial-pulse', !sim.docked && step === 5 && !flags.usedSkill);
     this.el.actBeacon.classList.toggle('tutorial-pulse', !sim.docked && step === 6);
 
-    // Bottom 4 Action Button labels
     const presetObj = sim.getPresetObj();
     this.el.actModeTitle.textContent = `${presetObj.icon} 모드: ${presetObj.label}`;
     this.el.actSkillTitle.textContent = `⚡ ${stats.utility.skillName}`;
@@ -349,7 +502,6 @@ export class GameUI {
       this.el.actWarpSub.textContent = `충전 ${stats.warpTime.toFixed(1)}s 후 안전 정산`;
     }
 
-    // Toggle station modal visibility when docked state flips
     if (this.wasDocked !== sim.docked) {
       this.wasDocked = sim.docked;
       this.el.stationModal.classList.toggle('hidden', !sim.docked);
@@ -367,9 +519,16 @@ export class GameUI {
 
     this.el.stationCredits.textContent = `${sim.profile.credits.toLocaleString()} CR`;
 
-    // Update tab lock states & gentle tutorial highlights
+    // Tab states
+    const contractsLocked = step === 0;
+    this.el.tabContracts.classList.toggle('locked', contractsLocked);
+    const activeCnt = sim.profile.activeContracts.length;
+    this.el.tabContracts.textContent = contractsLocked
+      ? '🔒 2. 의뢰 게시판'
+      : `2. 의뢰 게시판${activeCnt > 0 ? ` (${activeCnt}/2)` : ''}`;
+
     this.el.tabHangar.classList.toggle('locked', !unlocks.hangar);
-    this.el.tabHangar.textContent = unlocks.hangar ? '2. 선체 & 장비' : '🔒 2. 선체 & 장비';
+    this.el.tabHangar.textContent = unlocks.hangar ? '3. 선체 & 장비' : '🔒 3. 선체 & 장비';
     this.el.tabHangar.classList.toggle(
       'tutorial-pulse',
       step === 4 && !sim.hasBoughtAnyUpgrade() && this.activeTab !== 'hangar'
@@ -384,9 +543,8 @@ export class GameUI {
     }
 
     this.el.tabCommunity.classList.toggle('locked', !unlocks.community);
-    this.el.tabCommunity.textContent = unlocks.community ? '3. 공동 프로젝트 & 기록' : '🔒 3. 공동 프로젝트 & 기록';
+    this.el.tabCommunity.textContent = unlocks.community ? '4. 평판 & 정거장' : '🔒 4. 평판 & 정거장';
 
-    // Station tutorial guide header
     if (tutInfo) {
       this.el.stationTutorial.innerHTML = this.buildTutorialCardHTML(tutInfo);
       this.el.stationTutorial.classList.remove('hidden');
@@ -397,6 +555,8 @@ export class GameUI {
 
     if (this.activeTab === 'launch') {
       this.renderLaunchTab();
+    } else if (this.activeTab === 'contracts') {
+      this.renderContractsTab();
     } else if (this.activeTab === 'hangar') {
       this.renderHangarTab();
     } else {
@@ -409,7 +569,6 @@ export class GameUI {
     const unlocks = sim.getUnlocks();
     const step = sim.profile.tutorialStep;
 
-    // Step 0: Ultra-clean, welcoming First Launch view (no overwhelming panels!)
     if (step === 0) {
       const sec = SECTORS.tier1;
       const stats = sim.getPlayerDerivedStats();
@@ -419,7 +578,7 @@ export class GameUI {
             <h2>🚀 내 첫 우주선 준비 완료</h2>
             <div class="sector-desc" style="margin-bottom:12px;">
               현재 탑승 선체: <strong style="color:#6be3d4;">${stats.hull.name}</strong> (체력 ${stats.maxHp} · 실드 ${stats.maxShield} · 화물칸 ${stats.cargoCap})<br/>
-              출항하면 함선이 알아서 소행성을 찾아 채굴합니다. 천천히 지켜보며 기능을 하나씩 열어보세요!
+              출항하면 함선이 알아서 소행성을 찾아 채굴합니다. 천천히 지켜보며 의뢰·조우 이벤트·장비 기능을 하나씩 열어보세요!
             </div>
             <div class="sector-card selected" style="cursor:default;">
               <div class="sector-top">
@@ -475,7 +634,7 @@ export class GameUI {
               </div>`;
             })
             .join('')
-        : `<div class="sector-desc">보유 중인 미정산 화물이 없습니다. 출항하여 광석과 잔해를 수집해 보세요!</div>`;
+        : `<div class="sector-desc">보유 중인 미정산 화물이 없습니다. 의뢰를 수주하거나 출항하여 광석·유물을 모아보세요!</div>`;
 
     const sectorHtml = Object.values(SECTORS)
       .map((sec) => {
@@ -491,6 +650,7 @@ export class GameUI {
       })
       .join('');
 
+    const bonusPct = Math.round((mult - 1) * 100);
     const pulseSell = step === 3 && totalVal > 0;
     const pulseLaunch = step === 4 && sim.hasBoughtAnyUpgrade();
 
@@ -501,7 +661,7 @@ export class GameUI {
           <h2>📦 미정산 화물 &amp; 정비</h2>
           <div class="cargo-list">${cargoHtml}</div>
           <button id="btn-sell-all" class="secondary-btn ${pulseSell ? 'tutorial-pulse' : ''}" ${totalVal <= 0 ? 'disabled' : ''}>
-            💰 화물 일괄 판매 (+${totalVal.toLocaleString()} CR${mult > 1 ? ', 무역 보너스 +10%' : ''})
+            💰 화물 일괄 판매 (+${totalVal.toLocaleString()} CR${bonusPct > 0 ? `, 보너스 +${bonusPct}%` : ''})
           </button>
           <div style="margin-top:12px; padding-top:10px; border-top:1px solid #26365c;">
             <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
@@ -511,6 +671,10 @@ export class GameUI {
             <button id="btn-repair" class="secondary-btn" ${repairCost <= 0 ? 'disabled' : ''}>
               🔧 선체 완전 수리 (${repairCost > 0 ? `-${Math.min(repairCost, sim.profile.credits)} CR` : '완전 상태'})
             </button>
+          </div>
+          <div style="margin-top:10px; padding-top:8px; border-top:1px solid #26365c; display:flex; justify-content:space-between; align-items:center;">
+            <span class="sector-desc">수주 중인 의뢰: <strong style="color:#6be3d4;">${sim.profile.activeContracts.length} / 2</strong></span>
+            <button id="btn-go-contracts" class="icon-btn">📜 의뢰 보러가기</button>
           </div>
         </div>
 
@@ -534,6 +698,10 @@ export class GameUI {
       this.renderStation();
     });
 
+    document.getElementById('btn-go-contracts')?.addEventListener('click', () => {
+      this.switchStationTab('contracts');
+    });
+
     document.querySelectorAll('.sector-card').forEach((card) => {
       card.addEventListener('click', () => {
         if (card.dataset.locked === '1') return;
@@ -545,6 +713,88 @@ export class GameUI {
     document.getElementById('btn-launch')?.addEventListener('click', () => {
       sim.undock(this.selectedSectorId);
       this.renderPresetButtons();
+    });
+  }
+
+  renderContractsTab() {
+    const sim = this.sim;
+    const active = sim.profile.activeContracts;
+    const avail = sim.profile.availableContracts;
+    const merchLv = sim.getFactionLevel('merchant');
+
+    const activeHtml =
+      active.length > 0
+        ? active
+            .map((c) => {
+              const fac = FACTIONS[c.faction];
+              const bonusCr = Math.round(c.rewardCredits * (1 + merchLv * 0.1));
+              return `
+                <div class="contract-card active-contract">
+                  <div>
+                    <div class="contract-head">
+                      <span class="shop-title">${c.icon} ${c.title}</span>
+                      <span class="contract-reward">+${bonusCr} CR</span>
+                    </div>
+                    <div class="shop-role" style="color:${fac.color}; margin-top:2px;">${fac.icon} ${fac.name} +${c.rewardRep}</div>
+                    <div class="shop-desc" style="margin-top:5px;">${c.desc}</div>
+                    <div class="tracker-prog" style="margin-top:6px;">${this.formatContractProgress(c)}</div>
+                  </div>
+                  <button class="secondary-btn btn-abandon" data-id="${c.id}">의뢰 포기</button>
+                </div>`;
+            })
+            .join('')
+        : `<div class="sector-desc" style="margin-bottom:12px;">현재 수주 중인 의뢰가 없습니다. 아래 게시판에서 최대 2개까지 골라보세요!</div>`;
+
+    const availHtml = avail
+      .map((c) => {
+        const fac = FACTIONS[c.faction];
+        const bonusCr = Math.round(c.rewardCredits * (1 + merchLv * 0.1));
+        const full = active.length >= 2;
+        return `
+          <div class="contract-card">
+            <div>
+              <div class="contract-head">
+                <span class="shop-title">${c.icon} ${c.title}</span>
+                <span class="contract-reward">+${bonusCr} CR</span>
+              </div>
+              <div class="shop-role" style="color:${fac.color}; margin-top:2px;">${fac.icon} ${fac.name} +${c.rewardRep}</div>
+              <div class="shop-desc" style="margin-top:5px;">${c.desc}</div>
+            </div>
+            <button class="secondary-btn btn-accept" data-id="${c.id}" ${full ? 'disabled' : ''}>
+              ${full ? '최대 2개 수주 중' : '📜 의뢰 수주하기'}
+            </button>
+          </div>`;
+      })
+      .join('');
+
+    this.el.stationBody.innerHTML = `
+      <div class="section-heading">📌 진행 중인 의뢰 (${active.length} / 2)</div>
+      <div class="contract-grid">${activeHtml}</div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <div class="section-heading" style="margin:0;">📜 정거장 의뢰 게시판</div>
+        <button id="btn-refresh-contracts" class="icon-btn">🔄 새 의뢰 목록 갱신</button>
+      </div>
+      <div class="contract-grid">${availHtml}</div>
+    `;
+
+    document.querySelectorAll('.btn-accept').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sim.acceptContract(btn.dataset.id);
+        this.renderStation();
+      });
+    });
+
+    document.querySelectorAll('.btn-abandon').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sim.abandonContract(btn.dataset.id);
+        this.renderStation();
+      });
+    });
+
+    document.getElementById('btn-refresh-contracts')?.addEventListener('click', () => {
+      sim.refreshContracts(true);
+      this.renderStation();
     });
   }
 
@@ -628,6 +878,25 @@ export class GameUI {
     const sim = this.sim;
     const prog = Math.floor(sim.profile.communityProgress);
 
+    // 3 Factions Reputation
+    const factionsHtml = Object.values(FACTIONS)
+      .map((fac) => {
+        const pts = sim.profile.reputation?.[fac.id] || 0;
+        const lv = sim.getFactionLevel(fac.id);
+        const nextGoal = fac.thresholds[lv + 1] || fac.thresholds[fac.thresholds.length - 1];
+        const pct = Math.min(100, Math.round((pts / nextGoal) * 100));
+        return `
+          <div class="faction-card">
+            <div style="display:flex; justify-content:space-between; font-weight:700;">
+              <span style="color:${fac.color}">${fac.icon} ${fac.name}</span>
+              <span>Lv.${lv} (${pts}/${nextGoal})</span>
+            </div>
+            <div class="comm-bar-track"><div class="comm-bar-fill" style="width:${pct}%; background:${fac.color};"></div></div>
+            <div class="sector-desc">${fac.perkSummary(lv)}</div>
+          </div>`;
+      })
+      .join('');
+
     const rows = COMMUNITY_LEVELS.map((lvl) => {
       const done = prog >= lvl.goal;
       const pct = Math.min(100, Math.round((prog / lvl.goal) * 100));
@@ -644,18 +913,20 @@ export class GameUI {
 
     const st = sim.profile.stats;
     this.el.stationBody.innerHTML = `
-      <div class="section-heading">🛰 정거장 공동 프로젝트 (유저 화물 정산 + AI 상단 정기 납품)</div>
-      <div class="sector-desc" style="margin-bottom:10px;">
-        우주 정거장의 발전은 혼자만의 몫이 아닙니다. 당신의 화물 정산과 AI 상단들의 납품이 합쳐져 섹터 전체가 안전하고 풍요로워집니다.
-      </div>
+      <div class="section-heading">⭐ 3대 세력 평판 &amp; 영구 특전 (의뢰·우주 조우 선택으로 성장)</div>
+      <div class="faction-grid">${factionsHtml}</div>
+
+      <div class="section-heading">🛰 정거장 공동 프로젝트 (유저 화물 정산 + AI 상단 납품)</div>
       ${rows}
+
       <div class="section-heading" style="margin-top:16px;">📊 항해 기록</div>
       <div class="stats-grid">
         <div class="stat-tile"><div class="stat-num">${st.sorties}</div><div class="stat-lbl">총 출항</div></div>
         <div class="stat-tile"><div class="stat-num">${st.extractions}</div><div class="stat-lbl">무사 귀환</div></div>
-        <div class="stat-tile"><div class="stat-num">${st.oresMined}</div><div class="stat-lbl">채굴 광석</div></div>
+        <div class="stat-tile"><div class="stat-num">${st.contractsCompleted || 0}</div><div class="stat-lbl">의뢰 완료</div></div>
+        <div class="stat-tile"><div class="stat-num">${st.encountersResolved || 0}</div><div class="stat-lbl">조우 해결</div></div>
         <div class="stat-tile"><div class="stat-num">${st.piratesDefeated}</div><div class="stat-lbl">해적 격파</div></div>
-        <div class="stat-tile"><div class="stat-num">${st.rescues}</div><div class="stat-lbl">조난 구조</div></div>
+        <div class="stat-tile"><div class="stat-num">${st.oresMined}</div><div class="stat-lbl">채굴 광석</div></div>
       </div>
       <div style="margin-top:16px; display:flex; justify-content:flex-end; gap:8px;">
         <button id="btn-restart-tut" class="icon-btn">튜토리얼 다시 시작</button>

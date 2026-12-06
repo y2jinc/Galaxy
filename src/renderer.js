@@ -122,6 +122,7 @@ export class GameRenderer {
     this.drawStation(ctx, sim);
     this.drawBeacons(ctx, sim);
     this.drawAsteroids(ctx, sim);
+    this.drawAnomalies(ctx, sim);
     this.drawCrates(ctx, sim);
     this.drawBeams(ctx, sim);
     this.drawParticles(ctx, sim);
@@ -297,6 +298,48 @@ export class GameRenderer {
     }
   }
 
+  drawAnomalies(ctx, sim) {
+    for (const an of sim.anomalies) {
+      const isBox = an.kind === 'contract_box';
+      const isHovered = sim.hoverEntity?.type === 'anomaly' && sim.hoverEntity.id === an.id;
+      const pulse = 0.45 + 0.4 * Math.sin(sim.time * 4 + an.id);
+      const ringR = an.radius + 4 + Math.sin(sim.time * 3.5 + an.id) * 3;
+      const mainColor = isBox ? '#f2c46d' : '#c792ff';
+
+      // Soft pulsing radar ring
+      ctx.strokeStyle = isBox
+        ? `rgba(242, 196, 109, ${pulse})`
+        : `rgba(199, 146, 255, ${pulse})`;
+      ctx.lineWidth = isHovered ? 2.5 : 1.8;
+      ctx.beginPath();
+      ctx.arc(an.x, an.y, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Pixel diamond core
+      ctx.save();
+      ctx.translate(Math.round(an.x), Math.round(an.y));
+      ctx.rotate(Math.PI / 4 + sim.time * 0.4);
+      ctx.fillStyle = isBox ? 'rgba(242, 196, 109, 0.25)' : 'rgba(199, 146, 255, 0.25)';
+      ctx.fillRect(-10, -10, 20, 20);
+      ctx.strokeStyle = mainColor;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-10, -10, 20, 20);
+      ctx.restore();
+
+      // Center icon
+      ctx.font = 'bold 13px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(isBox ? '📦' : '?', Math.round(an.x), Math.round(an.y + 5));
+
+      // Label above
+      ctx.font = isHovered ? 'bold 11px sans-serif' : '10.5px sans-serif';
+      ctx.fillStyle = isHovered ? '#ffffff' : mainColor;
+      const lbl = isHovered ? `${an.label} (클릭해 조사)` : an.label;
+      ctx.fillText(lbl, Math.round(an.x), Math.round(an.y - an.radius - 9));
+    }
+  }
+
   drawCrates(ctx, sim) {
     const sp = getSprite('crate', 2);
     for (const c of sim.crates) {
@@ -371,10 +414,12 @@ export class GameRenderer {
       const obj =
         sim.manualTarget.type === 'ship'
           ? sim.ships.find((s) => s.id === sim.manualTarget.id)
+          : sim.manualTarget.type === 'anomaly'
+          ? sim.anomalies.find((a) => a.id === sim.manualTarget.id)
           : sim.asteroids.find((a) => a.id === sim.manualTarget.id);
       if (obj) {
         const r = (obj.radius || 16) + 9 + Math.sin(sim.time * 6) * 2;
-        ctx.strokeStyle = obj.faction === 'pirate' ? '#e86a73' : '#f2c46d';
+        ctx.strokeStyle = obj.faction === 'pirate' ? '#e86a73' : sim.manualTarget.type === 'anomaly' ? '#c792ff' : '#f2c46d';
         ctx.lineWidth = 1.5;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
@@ -396,6 +441,17 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.arc(ship.x, ship.y, ship.radius + (ship.warpActive ? 10 : 6), 0, Math.PI * 2);
       ctx.stroke();
+    }
+
+    // Bounty target highlight ring
+    if (ship.isBountyTarget) {
+      ctx.strokeStyle = `rgba(255, 196, 109, ${0.55 + 0.35 * Math.sin(time * 6)})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(ship.x, ship.y, ship.radius + 9, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
     // Jammer aura ring
@@ -524,13 +580,21 @@ export class GameRenderer {
       }
     }
 
+    // Anomalies & Contract boxes on radar
+    for (const an of sim.anomalies) {
+      const rx = Math.round(an.x * sx);
+      const ry = Math.round(an.y * sy);
+      rctx.fillStyle = an.kind === 'contract_box' ? '#ffd978' : '#c792ff';
+      rctx.fillRect(rx - 2, ry - 2, 4, 4);
+    }
+
     // Ships
     for (const s of sim.ships) {
       const rx = Math.round(s.x * sx);
       const ry = Math.round(s.y * sy);
       if (s.faction === 'pirate') {
-        rctx.fillStyle = s.role === 'boss' ? '#ffd166' : '#e86a73';
-        const sz = s.role === 'boss' ? 4 : 2;
+        rctx.fillStyle = s.role === 'boss' || s.isBountyTarget ? '#ffd166' : '#e86a73';
+        const sz = s.role === 'boss' || s.isBountyTarget ? 4 : 2;
         rctx.fillRect(rx - 1, ry - 1, sz, sz);
       } else {
         rctx.fillStyle = s.role === 'trader' ? '#f2c46d' : '#7aa8d9';

@@ -9,6 +9,9 @@ import {
   PRESETS,
   COMMUNITY_LEVELS,
   AI_CALLSIGNS,
+  FACTIONS,
+  BOUNTY_TARGETS,
+  ENCOUNTER_TEMPLATES,
   TUTORIAL_STEPS,
   TUTORIAL_DONE_STEP,
   findModule,
@@ -68,6 +71,13 @@ export function createDefaultProfile() {
     communityProgress: 160,
     unbankedCargo: [],
     currentHp: null,
+    reputation: {
+      pioneer: 0,
+      merchant: 0,
+      bounty: 0,
+    },
+    availableContracts: [],
+    activeContracts: [],
     tutorialStep: 0,
     tutorialFlags: {
       minedCount: 0,
@@ -81,6 +91,8 @@ export function createDefaultProfile() {
       rescues: 0,
       piratesDefeated: 0,
       oresMined: 0,
+      contractsCompleted: 0,
+      encountersResolved: 0,
     },
   };
 }
@@ -100,6 +112,9 @@ export class GameSimulation {
     this.particles = [];
     this.floatingTexts = [];
     this.beacons = [];
+    this.anomalies = [];
+    this.activeEncounter = null;
+    this.encounterResult = null;
     this.logs = [];
     this.toast = null;
 
@@ -110,9 +125,14 @@ export class GameSimulation {
 
     this.stationTurretCooldown = 0;
     this.eventTimer = 18;
+    this.anomalyTimer = 20;
     this.pirateRespawnTimer = 6;
     this.ambientTraderTimer = 14;
     this.lastAlertState = null;
+
+    if (!this.profile.availableContracts || this.profile.availableContracts.length === 0) {
+      this.refreshContracts(false);
+    }
 
     this.initSector(this.profile.sectorId);
     this.createPlayerEntity(true);
@@ -130,6 +150,9 @@ export class GameSimulation {
         ...parsed,
         equipped: { ...base.equipped, ...(parsed.equipped || {}) },
         ownedModules: { ...base.ownedModules, ...(parsed.ownedModules || {}) },
+        reputation: { ...base.reputation, ...(parsed.reputation || {}) },
+        availableContracts: Array.isArray(parsed.availableContracts) ? parsed.availableContracts : [],
+        activeContracts: Array.isArray(parsed.activeContracts) ? parsed.activeContracts : [],
         tutorialFlags: { ...base.tutorialFlags, ...(parsed.tutorialFlags || {}) },
         tutorialStep: typeof parsed.tutorialStep === 'number' ? parsed.tutorialStep : 0,
         stats: { ...base.stats, ...(parsed.stats || {}) },
@@ -254,12 +277,544 @@ export class GameSimulation {
     this.saveProfile();
   }
 
+  getFactionLevel(factionId) {
+    const f = FACTIONS[factionId];
+    if (!f) return 0;
+    const pts = this.profile.reputation?.[factionId] || 0;
+    let lv = 0;
+    for (let i = 1; i < f.thresholds.length; i++) {
+      if (pts >= f.thresholds[i]) lv = i;
+    }
+    return lv;
+  }
+
+  addReputation(factionId, delta) {
+    const f = FACTIONS[factionId];
+    if (!f || !delta) return;
+    const prevLv = this.getFactionLevel(factionId);
+    const cur = this.profile.reputation[factionId] || 0;
+    this.profile.reputation[factionId] = Math.max(0, cur + delta);
+    const nextLv = this.getFactionLevel(factionId);
+    if (nextLv > prevLv) {
+      this.addLog('평판', `⭐ [${f.name}] Lv.${nextLv} 달성! (${f.perkSummary(nextLv)})`, 'good');
+      this.showToast(`⭐ ${f.icon} ${f.name} Lv.${nextLv} 달성!`, 4.0);
+      audio.playWarpComplete();
+    }
+  }
+
+  // --- Contracts Board ---
+
+  refreshContracts(save = true) {
+    const tier = this.sector ? this.sector.tier : 1;
+    const activeIds = new Set(this.profile.activeContracts.map((c) => c.id));
+    const list = [];
+
+    // 1. Bounty Hunt
+    const eligibleBounties = BOUNTY_TARGETS.filter((b) => b.tier <= Math.max(1, tier));
+    const bTarget = pick(eligibleBounties);
+    list.push({
+      id: `cnt_${uid()}`,
+      type: 'bounty',
+      faction: 'bounty',
+      icon: '🎯',
+      title: `현상수배: ${bTarget.name}`,
+      desc: `${bTarget.title} "${bTarget.name}"을(를) 섹터에서 추적해 격파하세요.`,
+      targetName: bTarget.name,
+      progress: 0,
+      goal: 1,
+      rewardCredits: Math.round(135 * tier),
+      rewardRep: 28,
+      status: 'available',
+    });
+
+    // 2. Blackbox Recovery (Extraction synergy!)
+    list.push({
+      id: `cnt_${uid()}`,
+      type: 'recovery',
+      faction: 'pioneer',
+      icon: '📦',
+      title: '표류 블랙박스 회수 작전',
+      desc: '섹터의 [블랙박스 신호]를 회수한 뒤 워프 귀환으로 정거장까지 무사히 가져오세요.',
+      progress: 0,
+      goal: 1,
+      extracted: false,
+      rewardCredits: Math.round(145 * tier),
+      rewardRep: 30,
+      status: 'available',
+    });
+
+    // 3. Convoy Escort
+    list.push({
+      id: `cnt_${uid()}`,
+      type: 'escort',
+      faction: 'merchant',
+      icon: '🚚',
+      title: '상단 수송선 밀착 호위',
+      desc: '섹터를 통과하는 AI 상단([상단]) 근처에서 20초간 안전하게 동행 호위하세요.',
+      progress: 0,
+      goal: 20,
+      rewardCredits: Math.round(115 * tier),
+      rewardRep: 26,
+      status: 'available',
+    });
+
+    // 4. Resource Mining Order
+    const oreId = tier === 1 ? pick(['iron', 'silicon']) : tier === 2 ? pick(['silicon', 'cobalt']) : pick(['cobalt', 'quantum']);
+    const ore = LOOT_ITEMS[oreId];
+    const oreGoal = tier === 1 ? 4 : 3;
+    list.push({
+      id: `cnt_${uid()}`,
+      type: 'order',
+      faction: 'merchant',
+      icon: '⛏',
+      title: `긴급 납품: ${ore.name} ${oreGoal}개`,
+      desc: `${ore.name}을(를) ${oreGoal}개 채굴하면 일반 판매가 외에 추가 납품 보너스를 지급합니다.`,
+      itemId: oreId,
+      progress: 0,
+      goal: oreGoal,
+      rewardCredits: Math.round(ore.value * oreGoal * 1.45),
+      rewardRep: 24,
+      status: 'available',
+    });
+
+    this.profile.availableContracts = list.filter((c) => !activeIds.has(c.id));
+    if (save) this.saveProfile();
+  }
+
+  acceptContract(contractId) {
+    if (this.profile.activeContracts.length >= 2) {
+      this.showToast('의뢰는 동시에 최대 2개까지 수주할 수 있습니다.');
+      return false;
+    }
+    const idx = this.profile.availableContracts.findIndex((c) => c.id === contractId);
+    if (idx === -1) return false;
+    const [cnt] = this.profile.availableContracts.splice(idx, 1);
+    cnt.status = 'active';
+    this.profile.activeContracts.push(cnt);
+    this.ensureContractWorldTargets();
+    this.addLog('의뢰', `의뢰 수주: [${cnt.title}]`, 'info');
+    audio.playChime(587.33, 0.12, 0.04);
+    this.saveProfile();
+    return true;
+  }
+
+  abandonContract(contractId) {
+    this.profile.activeContracts = this.profile.activeContracts.filter((c) => c.id !== contractId);
+    this.anomalies = this.anomalies.filter((a) => a.contractId !== contractId);
+    this.saveProfile();
+  }
+
+  ensureContractWorldTargets() {
+    for (const c of this.profile.activeContracts) {
+      if (c.status !== 'active') continue;
+      if (c.type === 'bounty') {
+        const exists = this.ships.some((s) => s.contractId === c.id);
+        if (!exists) {
+          this.spawnBountyPirate(c);
+        }
+      } else if (c.type === 'recovery' && c.progress < c.goal) {
+        const exists = this.anomalies.some((a) => a.contractId === c.id);
+        if (!exists) {
+          this.anomalies.push({
+            id: uid(),
+            kind: 'contract_box',
+            contractId: c.id,
+            label: '📦 의뢰: 블랙박스',
+            x: randRange(WORLD_WIDTH * 0.42, WORLD_WIDTH - 220),
+            y: randRange(200, WORLD_HEIGHT - 200),
+            radius: 20,
+          });
+        }
+      }
+    }
+  }
+
+  spawnBountyPirate(contract) {
+    const scale = this.sector.pirateScale * 1.2;
+    const x = randRange(WORLD_WIDTH * 0.5, WORLD_WIDTH - 180);
+    const y = randRange(180, WORLD_HEIGHT - 180);
+    const ship = {
+      id: uid(),
+      isPlayer: false,
+      faction: 'pirate',
+      role: 'pirate',
+      isBountyTarget: true,
+      contractId: contract.id,
+      tag: '[수배]',
+      callsign: `🎯 ${contract.targetName}`,
+      sprite: 'pirate',
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      angle: Math.PI,
+      radius: 17,
+      hp: Math.round(145 * scale),
+      maxHp: Math.round(145 * scale),
+      shield: Math.round(80 * scale),
+      maxShield: Math.round(80 * scale),
+      shieldRegen: 4.5,
+      shieldDelay: 0,
+      speed: 88,
+      damage: 12 * scale,
+      range: 245,
+      fireCooldown: 0.78,
+      weaponCooldown: 0.5,
+      laserColor: '#ff9a62',
+      bounty: Math.round(75 * scale),
+      waypoint: this.randomSectorPoint(true),
+      damagedByPlayer: false,
+      bubble: null,
+      hitFlash: 0,
+      shieldPulse: 0,
+      trailTimer: 0,
+    };
+    this.ships.push(ship);
+    return ship;
+  }
+
+  completeContract(contract) {
+    if (!contract || contract.status === 'completed') return;
+    contract.status = 'completed';
+    const merchLv = this.getFactionLevel('merchant');
+    const finalCredits = Math.round(contract.rewardCredits * (1 + merchLv * 0.1));
+    this.profile.credits += finalCredits;
+    this.profile.stats.contractsCompleted = (this.profile.stats.contractsCompleted || 0) + 1;
+    this.addReputation(contract.faction, contract.rewardRep);
+
+    const fac = FACTIONS[contract.faction];
+    this.addLog('의뢰 완료', `🎉 [${contract.title}] 완료! +${finalCredits} CR (${fac.name} +${contract.rewardRep})`, 'good');
+    this.showToast(`🎉 의뢰 완료: ${contract.title} (+${finalCredits} CR)`, 4.2);
+    audio.playWarpComplete();
+
+    this.profile.activeContracts = this.profile.activeContracts.filter((c) => c.id !== contract.id);
+    if (this.profile.availableContracts.length < 2) {
+      this.refreshContracts(false);
+    }
+    this.saveProfile();
+  }
+
+  focusContract(contractId) {
+    if (this.docked || !this.player) return;
+    const c = this.profile.activeContracts.find((x) => x.id === contractId);
+    if (!c) return;
+
+    if (c.type === 'bounty') {
+      const target = this.ships.find((s) => s.contractId === c.id);
+      if (target) {
+        this.manualTarget = { type: 'ship', id: target.id };
+        this.manualWaypoint = null;
+        this.showToast(`🎯 현상수배 대상 [${c.targetName}] 추적 시작!`);
+      }
+    } else if (c.type === 'recovery') {
+      if (c.progress >= c.goal) {
+        this.showToast('📦 블랙박스 회수 완료 상태입니다! [4] 워프 귀환하세요.');
+      } else {
+        const box = this.anomalies.find((a) => a.contractId === c.id);
+        if (box) {
+          this.manualTarget = { type: 'anomaly', id: box.id };
+          this.manualWaypoint = null;
+          this.showToast('📦 블랙박스 신호 위치로 이동합니다!');
+        }
+      }
+    } else if (c.type === 'escort') {
+      const trader = this.ships.find((s) => s.role === 'trader');
+      if (trader) {
+        this.manualTarget = { type: 'ship', id: trader.id };
+        this.manualWaypoint = null;
+        this.showToast(`🚚 ${trader.callsign} 호위 합류!`);
+      }
+    } else if (c.type === 'order') {
+      const matchingAst = this.asteroids
+        .filter((a) => a.itemId === c.itemId)
+        .sort((a, b) => dist(a, this.player) - dist(b, this.player))[0];
+      if (matchingAst) {
+        this.manualTarget = { type: 'asteroid', id: matchingAst.id };
+        this.manualWaypoint = null;
+        this.showToast(`⛏ ${LOOT_ITEMS[c.itemId].name} 소행성으로 이동합니다!`);
+      }
+    }
+    audio.playChime(540, 0.09, 0.035);
+  }
+
+  // --- Cosmic Anomalies & Encounters ---
+
+  spawnAnomaly() {
+    const regularCount = this.anomalies.filter((a) => a.kind === 'encounter').length;
+    if (regularCount >= 3) return;
+    let x, y;
+    for (let i = 0; i < 15; i++) {
+      x = randRange(320, WORLD_WIDTH - 200);
+      y = randRange(180, WORLD_HEIGHT - 180);
+      if (Math.hypot(x - STATION_POS.x, y - STATION_POS.y) > 280) break;
+    }
+    const tpl = pick(ENCOUNTER_TEMPLATES);
+    this.anomalies.push({
+      id: uid(),
+      kind: 'encounter',
+      templateId: tpl.id,
+      label: '? 미지 신호',
+      x,
+      y,
+      radius: 19,
+    });
+  }
+
+  focusNearestAnomaly() {
+    if (this.docked || !this.player) return;
+    const list = this.anomalies.filter((a) => a.kind === 'encounter');
+    if (list.length === 0) return;
+    list.sort((a, b) => dist(a, this.player) - dist(b, this.player));
+    const nearest = list[0];
+    this.manualTarget = { type: 'anomaly', id: nearest.id };
+    this.manualWaypoint = null;
+    this.showToast('❓ 가까운 미지 신호를 조사하러 이동합니다!');
+    audio.playChime(600, 0.1, 0.035);
+  }
+
+  triggerAnomaly(anomaly) {
+    if (anomaly.kind === 'contract_box') {
+      this.anomalies = this.anomalies.filter((a) => a.id !== anomaly.id);
+      const cnt = this.profile.activeContracts.find((c) => c.id === anomaly.contractId);
+      if (cnt) {
+        cnt.progress = cnt.goal;
+        this.setBubble(this.player, '📦', 2.4);
+        this.addFloatingText(this.player.x, this.player.y - 24, '블랙박스 회수 완료!', '#6be3d4');
+        this.addLog('의뢰', '📦 블랙박스를 회수했습니다! 정거장으로 워프 귀환하면 보상이 지급됩니다.', 'good');
+        this.showToast('📦 블랙박스 회수 완료! [4] 워프 귀환으로 정거장에 복귀하세요', 4.2);
+        audio.playLoot();
+      }
+      if (this.manualTarget?.id === anomaly.id) this.manualTarget = null;
+      this.saveProfile();
+      return;
+    }
+
+    const tpl = ENCOUNTER_TEMPLATES.find((e) => e.id === anomaly.templateId) || pick(ENCOUNTER_TEMPLATES);
+    this.activeEncounter = {
+      anomalyId: anomaly.id,
+      template: tpl,
+    };
+    this.encounterResult = null;
+    if (this.manualTarget?.id === anomaly.id) this.manualTarget = null;
+    audio.playChime(659.25, 0.14, 0.045);
+  }
+
+  addCargoItems(itemIds) {
+    const stats = this.getPlayerDerivedStats();
+    let added = 0;
+    let overflowCr = 0;
+    for (const id of itemIds) {
+      if (this.profile.unbankedCargo.length < stats.cargoCap) {
+        this.profile.unbankedCargo.push(id);
+        added++;
+      } else {
+        const item = LOOT_ITEMS[id];
+        if (item) {
+          this.profile.credits += item.value;
+          overflowCr += item.value;
+        }
+      }
+    }
+    return { added, overflowCr };
+  }
+
+  resolveEncounterChoice(choiceId) {
+    if (!this.activeEncounter || !this.player) return null;
+    const tpl = this.activeEncounter.template;
+    const choice = tpl.choices.find((c) => c.id === choiceId);
+    if (!choice) return null;
+
+    if (choice.cost && this.profile.credits < choice.cost) {
+      this.showToast('크레딧이 부족합니다.');
+      return null;
+    }
+    if (choice.cost) {
+      this.profile.credits -= choice.cost;
+    }
+
+    const p = this.player;
+    const pioneerLv = this.getFactionLevel('pioneer');
+    const luck = Math.min(0.88, 0.58 + pioneerLv * 0.08);
+    let resultText = '';
+    let tone = 'good';
+
+    switch (choice.effect) {
+      case 'safe_loot': {
+        this.addCargoItems([pick(this.sector.orePool), 'scrap']);
+        this.addReputation('pioneer', 12);
+        resultText = '안전하게 외장 부품과 광석 2개를 회수했습니다! (개척단 평판 +12)';
+        break;
+      }
+      case 'risk_hack': {
+        if (Math.random() < luck) {
+          this.addCargoItems([this.sector.tier >= 2 ? 'relic' : 'ai_core']);
+          this.profile.credits += 95;
+          this.addReputation('pioneer', 22);
+          resultText = '🎉 해킹 대성공! 고가 유물과 +95 CR을 획득했습니다! (개척단 +22)';
+        } else {
+          p.shield = Math.max(0, p.shield - Math.round(p.maxShield * 0.6));
+          this.spawnPirateNearPlayer();
+          tone = 'warn';
+          resultText = '⚠ 보안 경보 발동! 실드가 크게 흔들렸고 해적 1기가 신호를 듣고 접근합니다!';
+        }
+        break;
+      }
+      case 'scan_data': {
+        this.profile.credits += 55;
+        this.addReputation('pioneer', 18);
+        resultText = '정밀 스캔 데이터를 정거장에 송신해 +55 CR과 개척단 평판 +18을 얻었습니다.';
+        break;
+      }
+      case 'mystery_box': {
+        this.addReputation('merchant', 10);
+        if (Math.random() < luck) {
+          this.addCargoItems([this.sector.richOre, 'ai_core']);
+          this.profile.credits += 45;
+          resultText = '🎁 대박 상자! 희귀 화물 2개와 보너스 +45 CR이 들어 있었습니다!';
+        } else {
+          this.addCargoItems([pick(this.sector.orePool), 'scrap']);
+          resultText = '상자에서 실속 있는 광석과 고철 2개를 챙겼습니다. (상인회 +10)';
+        }
+        break;
+      }
+      case 'full_repair': {
+        p.hp = p.maxHp;
+        p.shield = p.maxShield;
+        resultText = '야전 수리팀이 선체와 실드를 100% 말끔히 수리해 주었습니다!';
+        break;
+      }
+      case 'leave': {
+        tone = 'info';
+        resultText = '상인에게 가볍게 손을 흔들고 다시 항로로 복귀했습니다.';
+        break;
+      }
+      case 'rescue_pod': {
+        this.profile.credits += 90;
+        this.addReputation('pioneer', 25);
+        this.profile.stats.rescues += 1;
+        this.spawnPirateNearPlayer();
+        resultText = '🆘 승무원을 무사히 구조했습니다! 사례금 +90 CR (개척단 +25). 근처 해적이 접근 중입니다!';
+        break;
+      }
+      case 'relay_pod': {
+        this.profile.credits += 35;
+        this.addReputation('merchant', 12);
+        resultText = '정거장 구난대에 좌표를 중계했습니다. (+35 CR, 상인회 +12)';
+        break;
+      }
+      case 'loot_pod': {
+        this.addCargoItems([this.sector.richOre, 'scrap']);
+        this.addReputation('pioneer', -10);
+        tone = 'warn';
+        resultText = '표류 화물 2개를 챙겼습니다. (자유 개척단 평판 -10)';
+        break;
+      }
+      case 'drone_overclock': {
+        p.overclockTimer = 12;
+        this.addCargoItems([pick(this.sector.orePool), pick(this.sector.orePool)]);
+        this.addReputation('pioneer', 15);
+        resultText = '🤖 드론 도크 재가동! 광석 2개를 넘겨받고 12초간 채굴·이동 가속 버프를 얻었습니다.';
+        break;
+      }
+      case 'drone_dismantle': {
+        this.addCargoItems([this.sector.richOre]);
+        this.profile.credits += 45;
+        this.addReputation('merchant', 12);
+        resultText = '희귀 광물 1개와 부품 수익 +45 CR을 확보했습니다! (상인회 +12)';
+        break;
+      }
+      case 'nebula_risk': {
+        p.hp = Math.max(15, p.hp - Math.round(p.maxHp * 0.15));
+        this.addCargoItems([this.sector.richOre, this.sector.tier >= 2 ? 'quantum' : 'cobalt']);
+        this.addReputation('pioneer', 16);
+        resultText = '🌌 성운 방사선을 뚫고 희귀 결정 2개를 확보했습니다! (체력 -15%, 개척단 +16)';
+        break;
+      }
+      case 'nebula_safe': {
+        this.profile.credits += 45;
+        this.addReputation('pioneer', 14);
+        resultText = '안전하게 외곽 샘플을 채취해 +45 CR과 개척단 평판 +14를 얻었습니다.';
+        break;
+      }
+      case 'summon_merc': {
+        const merc = this.spawnAIShip('merc');
+        merc.x = clamp(p.x + randRange(-90, 90), 90, WORLD_WIDTH - 90);
+        merc.y = clamp(p.y + randRange(-90, 90), 90, WORLD_HEIGHT - 90);
+        merc.assistTarget = { x: p.x, y: p.y, timer: 18 };
+        this.setBubble(merc, '⚔', 2.4);
+        this.profile.credits += 40;
+        this.addReputation('bounty', 20);
+        resultText = `⚔ 용병 함선 [${merc.callsign}]이(가) 즉시 합류했습니다! (+40 CR, 현상금 길드 +20)`;
+        break;
+      }
+      case 'intel_merc': {
+        this.profile.credits += 30;
+        this.addReputation('bounty', 10);
+        resultText = '용병대에 해적 위치 정보를 공유했습니다. (+30 CR, 현상금 길드 +10)';
+        break;
+      }
+      case 'free_heal': {
+        p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.45));
+        p.shield = p.maxShield;
+        resultText = '🔧 정비 위성이 선체 체력 +45%와 실드를 완전히 복구해 주었습니다!';
+        break;
+      }
+      case 'trade_nano': {
+        this.addCargoItems([this.sector.richOre, 'ai_core']);
+        this.addReputation('merchant', 15);
+        resultText = '나노 코어 교환으로 고가 화물 2개를 확보했습니다! (상인회 +15)';
+        break;
+      }
+      case 'vault_open': {
+        this.addCargoItems([this.sector.tier >= 2 ? 'relic' : 'ai_core']);
+        this.spawnPirateNearPlayer();
+        this.addReputation('bounty', 14);
+        resultText = '💎 보관함에서 귀중한 유물을 확보했습니다! 경보를 들은 해적이 다가옵니다.';
+        break;
+      }
+      case 'vault_donate': {
+        this.addCommunityProgress(65, '심우주 공명 신호 기증');
+        this.profile.credits += 50;
+        this.addReputation('pioneer', 20);
+        resultText = '📡 정거장 공동 프로젝트에 신호를 기증했습니다! (+65 기여, +50 CR, 개척단 +20)';
+        break;
+      }
+      default:
+        resultText = '조사를 마쳤습니다.';
+    }
+
+    this.anomalies = this.anomalies.filter((a) => a.id !== this.activeEncounter.anomalyId);
+    this.profile.stats.encountersResolved = (this.profile.stats.encountersResolved || 0) + 1;
+    this.addLog('조우', `${tpl.title}: ${resultText}`, tone);
+    this.encounterResult = { title: tpl.title, icon: tpl.icon, text: resultText, tone };
+    this.activeEncounter = null;
+    audio.playSell();
+    this.saveProfile();
+    return this.encounterResult;
+  }
+
+  closeEncounterResult() {
+    this.encounterResult = null;
+  }
+
+  spawnPirateNearPlayer() {
+    if (!this.player) return;
+    const pr = this.spawnPirate('pirate');
+    const ang = randRange(0, Math.PI * 2);
+    pr.x = clamp(this.player.x + Math.cos(ang) * 320, 120, WORLD_WIDTH - 120);
+    pr.y = clamp(this.player.y + Math.sin(ang) * 320, 120, WORLD_HEIGHT - 120);
+    return pr;
+  }
+
   getPlayerDerivedStats() {
     const hull = HULLS[this.profile.hullId] || HULLS.drifter;
     const weapon = findModule('weapon', this.profile.equipped.weapon);
     const shield = findModule('shield', this.profile.equipped.shield);
     const engine = findModule('engine', this.profile.equipped.engine);
     const utility = findModule('utility', this.profile.equipped.utility);
+
+    const pioneerLv = this.getFactionLevel('pioneer');
+    const bountyLv = this.getFactionLevel('bounty');
 
     return {
       hull,
@@ -272,8 +827,8 @@ export class GameSimulation {
       shieldRegen: shield.regen,
       cargoCap: hull.cargoCap + (utility.cargoBonus || 0),
       speed: hull.speed * engine.speedMult,
-      damage: weapon.damage * hull.damageMult,
-      miningPower: hull.miningMult * (utility.miningBonus || 1.0),
+      damage: weapon.damage * hull.damageMult * (1 + bountyLv * 0.08),
+      miningPower: hull.miningMult * (utility.miningBonus || 1.0) * (1 + pioneerLv * 0.1),
       warpTime: engine.warpTime,
       repairPower: hull.allyRepairAura + (utility.repairPower || 0),
     };
@@ -347,6 +902,9 @@ export class GameSimulation {
     this.particles = [];
     this.floatingTexts = [];
     this.beacons = [];
+    this.anomalies = [];
+    this.activeEncounter = null;
+    this.encounterResult = null;
     this.manualTarget = null;
     this.manualWaypoint = null;
 
@@ -358,6 +916,11 @@ export class GameSimulation {
     // Spawn a couple of floating derelicts/salvage wrecks
     for (let i = 0; i < 4; i++) {
       this.spawnWreck();
+    }
+
+    // Spawn cosmic anomalies (? encounters)
+    for (let i = 0; i < 3; i++) {
+      this.spawnAnomaly();
     }
 
     // Spawn allied AI ecosystem
@@ -625,6 +1188,7 @@ export class GameSimulation {
     }
 
     this.addLog('시스템', `${this.sector.name}로 출항했습니다. (모드: ${this.getPresetObj().label})`, 'info');
+    this.ensureContractWorldTargets();
     audio.playChime(523.25, 0.16, 0.045);
     this.saveProfile();
   }
@@ -833,7 +1397,18 @@ export class GameSimulation {
   }
 
   handleWorldClick(worldX, worldY) {
-    if (this.docked || !this.player) return;
+    if (this.docked || !this.player || this.activeEncounter) return;
+
+    // Check anomaly / contract box click first
+    for (const an of this.anomalies) {
+      if (dist(an, { x: worldX, y: worldY }) <= an.radius + 26) {
+        this.manualTarget = { type: 'anomaly', id: an.id };
+        this.manualWaypoint = null;
+        this.showToast(`❓ 조사 이동: ${an.label}`);
+        audio.playChime(580, 0.09, 0.035);
+        return;
+      }
+    }
 
     // Check enemy click first
     for (const s of this.ships) {
@@ -865,9 +1440,15 @@ export class GameSimulation {
   }
 
   updateHover(worldX, worldY) {
-    if (this.docked) {
+    if (this.docked || this.activeEncounter) {
       this.hoverEntity = null;
       return;
+    }
+    for (const an of this.anomalies) {
+      if (dist(an, { x: worldX, y: worldY }) <= an.radius + 26) {
+        this.hoverEntity = { type: 'anomaly', id: an.id };
+        return;
+      }
     }
     for (const a of this.asteroids) {
       if (dist(a, { x: worldX, y: worldY }) <= a.radius + 26) {
@@ -887,7 +1468,9 @@ export class GameSimulation {
   // --- Economy / Station Shop ---
 
   getTradeMultiplier() {
-    return this.getCommunityLevel() >= 2 ? 1.1 : 1.0;
+    const commBonus = this.getCommunityLevel() >= 2 ? 0.1 : 0;
+    const merchBonus = this.getFactionLevel('merchant') * 0.1;
+    return 1.0 + commBonus + merchBonus;
   }
 
   getUnbankedValue() {
@@ -920,7 +1503,8 @@ export class GameSimulation {
     if (!this.player) return 0;
     const missing = Math.max(0, Math.round(this.player.maxHp - this.player.hp));
     if (missing <= 0) return 0;
-    return Math.max(5, Math.round(missing * 0.28));
+    const discount = Math.max(0.5, 1 - this.getFactionLevel('merchant') * 0.15);
+    return Math.max(5, Math.round(missing * 0.28 * discount));
   }
 
   repairShip() {
@@ -1090,6 +1674,13 @@ export class GameSimulation {
         this.addCommunityProgress(amt, `${trader.callsign} 정기 납품`);
       }
     }
+
+    // Periodic cosmic anomaly respawn
+    this.anomalyTimer -= dt;
+    if (this.anomalyTimer <= 0) {
+      this.anomalyTimer = randRange(24, 34);
+      this.spawnAnomaly();
+    }
   }
 
   updateStationDefense(dt) {
@@ -1242,6 +1833,18 @@ export class GameSimulation {
         } else {
           this.manualTarget = null;
         }
+      } else if (this.manualTarget.type === 'anomaly') {
+        const an = this.anomalies.find((a) => a.id === this.manualTarget.id);
+        if (an) {
+          desiredTarget = an;
+          orbitDist = 0;
+          if (!p.warpActive) p.statusText = `❓ ${an.label} 조사 이동 중`;
+          if (dist(p, an) < 58 && !this.activeEncounter) {
+            this.triggerAnomaly(an);
+          }
+        } else {
+          this.manualTarget = null;
+        }
       } else if (this.manualTarget.type === 'asteroid') {
         const ast = this.asteroids.find((a) => a.id === this.manualTarget.id);
         if (ast && !cargoFull) {
@@ -1329,9 +1932,33 @@ export class GameSimulation {
       }
     }
 
-    // Steer smoothly
+    // Steer smoothly (slow gently while reading an encounter choice card)
     if (desiredTarget) {
-      this.steerTowards(p, desiredTarget, moveSpeed, orbitDist, dt);
+      const effSpeed = this.activeEncounter ? moveSpeed * 0.15 : moveSpeed;
+      this.steerTowards(p, desiredTarget, effSpeed, orbitDist, dt);
+    }
+
+    // Auto-trigger contract recovery box if flying right over it
+    if (!this.activeEncounter) {
+      for (const an of this.anomalies) {
+        if (an.kind === 'contract_box' && dist(p, an) < 54) {
+          this.triggerAnomaly(an);
+          break;
+        }
+      }
+    }
+
+    // Track active Convoy Escort contract progress whenever near any allied Trader
+    const nearTrader = this.ships.find((s) => s.role === 'trader' && dist(s, p) < 235);
+    if (nearTrader) {
+      for (const c of [...this.profile.activeContracts]) {
+        if (c.type === 'escort' && c.status === 'active') {
+          c.progress = Math.min(c.goal, c.progress + dt);
+          if (c.progress >= c.goal) {
+            this.completeContract(c);
+          }
+        }
+      }
     }
 
     // Gently return to station dock if flying right into station while cargo full? Keep warp explicit for extraction tension!
@@ -1382,6 +2009,16 @@ export class GameSimulation {
         this.profile.stats.oresMined += 1;
         this.addFloatingText(ast.x, ast.y - 20, `+1 ${item.name} 채굴!`, item.color);
         audio.playLoot();
+
+        // Update active Resource Order contracts
+        for (const c of [...this.profile.activeContracts]) {
+          if (c.type === 'order' && c.status === 'active' && c.itemId === ast.itemId) {
+            c.progress += 1;
+            if (c.progress >= c.goal) {
+              this.completeContract(c);
+            }
+          }
+        }
 
         if (this.profile.tutorialStep === 1) {
           this.profile.tutorialFlags.minedCount += 1;
@@ -1718,6 +2355,8 @@ export class GameSimulation {
   }
 
   applyDamage(target, amount, ownerId) {
+    // Cozy protection while reading a Cosmic Encounter choice popup
+    if (target.isPlayer && this.activeEncounter) return;
     target.shieldDelay = 3.2;
     target.hitFlash = 0.14;
 
@@ -1769,11 +2408,22 @@ export class GameSimulation {
         const nearPlayer = !this.docked && this.player && dist(s, this.player) < 520;
         if (s.damagedByPlayer || nearPlayer) {
           const stats = this.getPlayerDerivedStats();
-          const bounty = Math.round(s.bounty * stats.hull.coopBonus);
+          const bountyBonus = 1 + this.getFactionLevel('bounty') * 0.15;
+          const bounty = Math.round(s.bounty * stats.hull.coopBonus * bountyBonus);
           this.profile.credits += bounty;
           this.profile.stats.piratesDefeated += 1;
+          this.addReputation('bounty', s.role === 'boss' ? 25 : 4);
           this.addFloatingText(s.x, s.y - 18, `현상금 +${bounty} CR`, '#ffd978');
           this.addLog('전투', `${s.callsign} 격파! 현상금 +${bounty} CR`, 'good');
+
+          // Complete active Bounty Contract if this was the target!
+          if (s.contractId) {
+            const cnt = this.profile.activeContracts.find((c) => c.id === s.contractId);
+            if (cnt) {
+              cnt.progress = cnt.goal;
+              this.completeContract(cnt);
+            }
+          }
 
           // Check if we rescued a distressed ally nearby!
           const rescuedAlly = this.ships.find(
@@ -1875,6 +2525,14 @@ export class GameSimulation {
 
     this.addLog('워프', `정거장 귀환 완료! (화물 ${cargoCount}개 안전 확보)`, 'good');
     audio.playWarpComplete();
+
+    // Complete any retrieved Blackbox Recovery contracts upon safe extraction!
+    for (const c of [...this.profile.activeContracts]) {
+      if (c.type === 'recovery' && c.status === 'active' && c.progress >= c.goal) {
+        this.completeContract(c);
+      }
+    }
+
     if (this.profile.tutorialStep === 2) {
       if (this.profile.unbankedCargo.length === 0) {
         this.profile.unbankedCargo.push('iron', 'silicon');
@@ -1900,6 +2558,13 @@ export class GameSimulation {
       });
     }
     this.profile.unbankedCargo = [];
+    // Reset retrieved-but-unextracted blackbox contract progress on ship loss
+    for (const c of this.profile.activeContracts) {
+      if (c.type === 'recovery' && c.status === 'active' && c.progress >= c.goal) {
+        c.progress = 0;
+      }
+    }
+    this.activeEncounter = null;
     this.spawnBurst(p.x, p.y, '#ff8c7a', 22);
 
     const towFee = Math.min(this.profile.credits, 15 + this.sector.tier * 10);

@@ -249,7 +249,203 @@ html, body {
 .dot-me { background: #ffffff; }
 .dot-ally { background: #7aa8d9; }
 .dot-rich { background: #6ef5d2; }
+.dot-anom { background: var(--purple); }
 .dot-pirate { background: var(--coral); }
+
+/* Mission & Anomaly Tracker (Below Ship Card) */
+.mission-tracker {
+  position: fixed;
+  top: 222px;
+  left: 12px;
+  width: 266px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tracker-item {
+  background: #101930;
+  border: 1px solid var(--border);
+  padding: 7px 9px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.tracker-item:hover {
+  border-color: var(--cyan);
+}
+
+.tracker-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+  gap: 6px;
+}
+
+.tracker-prog {
+  font-size: 11px;
+  color: var(--gold);
+  margin-top: 3px;
+}
+
+.anomaly-btn {
+  width: 100%;
+  background: rgba(199, 146, 255, 0.14);
+  border: 1px solid var(--purple);
+  color: #ebd8ff;
+  padding: 7px 9px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+
+.anomaly-btn:hover {
+  background: rgba(199, 146, 255, 0.25);
+}
+
+/* Contract Cards & Faction Reputation */
+.contract-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.contract-card {
+  background: #101930;
+  border: 2px solid var(--border);
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.contract-card.active-contract {
+  border-color: var(--cyan);
+  background: rgba(107, 227, 212, 0.07);
+}
+
+.contract-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.contract-reward {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.faction-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.faction-card {
+  background: #101930;
+  border: 1px solid var(--border);
+  padding: 11px 12px;
+}
+
+/* Cosmic Encounter Modal */
+.encounter-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(7, 11, 24, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 40;
+}
+
+.encounter-card {
+  width: min(540px, 94vw);
+  background: rgba(16, 24, 46, 0.97);
+  border: 2px solid var(--purple);
+  padding: 18px 20px;
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.65);
+}
+
+.enc-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.enc-icon {
+  font-size: 26px;
+}
+
+.enc-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #e6d0ff;
+}
+
+.enc-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.enc-desc {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  background: #0d152a;
+  border: 1px solid var(--border);
+}
+
+.enc-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.enc-choice-btn {
+  background: #14203d;
+  border: 2px solid #354c82;
+  color: var(--text);
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.enc-choice-btn:hover:not(:disabled) {
+  border-color: var(--purple);
+  background: rgba(199, 146, 255, 0.14);
+}
+
+.enc-choice-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.enc-choice-label {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.enc-choice-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
 
 .comms-list {
   display: flex;

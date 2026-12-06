@@ -56,6 +56,9 @@
     <div id="hud-status" class="status-line">정거장 도킹 중</div>
   </aside>
 
+  <!-- Active Contracts & Nearby Anomaly Tracker -->
+  <aside id="mission-tracker" class="hud-panel mission-tracker hidden"></aside>
+
   <!-- Top-Right Radar & Comms -->
   <aside id="hud-right-col" class="hud-right-col">
     <div class="hud-panel radar-panel">
@@ -64,7 +67,7 @@
       <div class="radar-legend">
         <span><i class="dot dot-me"></i>나</span>
         <span><i class="dot dot-ally"></i>아군</span>
-        <span><i class="dot dot-rich"></i>희귀광맥</span>
+        <span><i class="dot dot-anom"></i>신호?</span>
         <span><i class="dot dot-pirate"></i>해적</span>
       </div>
     </div>
@@ -149,13 +152,19 @@
 
       <nav class="station-tabs">
         <button class="tab-btn active" data-tab="launch">1. 출항 &amp; 정산</button>
-        <button class="tab-btn" data-tab="hangar" id="tab-hangar">2. 선체 &amp; 장비</button>
-        <button class="tab-btn" data-tab="community" id="tab-community">3. 공동 프로젝트 &amp; 기록</button>
+        <button class="tab-btn" data-tab="contracts" id="tab-contracts">2. 의뢰 게시판</button>
+        <button class="tab-btn" data-tab="hangar" id="tab-hangar">3. 선체 &amp; 장비</button>
+        <button class="tab-btn" data-tab="community" id="tab-community">4. 평판 &amp; 정거장</button>
       </nav>
 
       <div id="station-tutorial" class="station-tutorial hidden"></div>
       <div id="station-body" class="station-body"></div>
     </div>
+  </section>
+
+  <!-- Cosmic Encounter Choice Modal -->
+  <section id="encounter-modal" class="encounter-backdrop hidden">
+    <div id="encounter-card" class="encounter-card"></div>
   </section>
 
   <script type="module" src="./src/main.js"></script>

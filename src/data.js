@@ -353,6 +353,225 @@ export const AI_CALLSIGNS = {
   boss: ['공허 약탈선 "크라켄"', '철갑 해적모선 "바실리스크"'],
 };
 
+export const FACTIONS = {
+  pioneer: {
+    id: 'pioneer',
+    name: '자유 개척단',
+    icon: '🤝',
+    color: '#6be3d4',
+    thresholds: [0, 60, 160, 320],
+    perkSummary: (lv) => (lv > 0 ? `채굴 속도 +${lv * 10}%, 이벤트 성공률 +${lv * 8}%` : '평판 60 달성 시 채굴·탐사 특전 개방'),
+  },
+  merchant: {
+    id: 'merchant',
+    name: '성간 상인회',
+    icon: '⚖️',
+    color: '#f2c46d',
+    thresholds: [0, 60, 160, 320],
+    perkSummary: (lv) => (lv > 0 ? `판매·의뢰 보상 +${lv * 10}%, 수리비 -${lv * 15}%` : '평판 60 달성 시 교역·수리 할인 개방'),
+  },
+  bounty: {
+    id: 'bounty',
+    name: '현상금 길드',
+    icon: '⚔️',
+    color: '#e86a73',
+    thresholds: [0, 60, 160, 320],
+    perkSummary: (lv) => (lv > 0 ? `무기 화력 +${lv * 8}%, 해적 현상금 +${lv * 15}%` : '평판 60 달성 시 화력·현상금 특전 개방'),
+  },
+};
+
+export const BOUNTY_TARGETS = [
+  { name: '붉은칼날 마르코', tier: 1, title: '소행성대 약탈자' },
+  { name: '녹슨갈고리 카이', tier: 1, title: '상단 습격범' },
+  { name: '철갑선장 보르그', tier: 2, title: '중무장 해적 대장' },
+  { name: '유령전파 벡스', tier: 2, title: '워프 방해 전문가' },
+  { name: '심연군주 크로노스', tier: 3, title: '심우주 최악의 수배범' },
+];
+
+export const ENCOUNTER_TEMPLATES = [
+  {
+    id: 'ancient_probe',
+    icon: '🛰',
+    title: '표류 중인 고대 탐사선',
+    desc: '오래된 성간 탐사선이 미세한 전파를 내뿜으며 떠돌고 있습니다. 외장에는 쓸 만한 부품이, 내부 코어에는 암호화된 데이터가 보입니다.',
+    choices: [
+      {
+        id: 'salvage',
+        label: '외장 부품만 안전하게 인양한다',
+        hint: '안전 · 광석/고철 2개 획득 · 개척단 평판 +12',
+        effect: 'safe_loot',
+      },
+      {
+        id: 'hack',
+        label: '코어 해킹을 시도한다 (하이리스크)',
+        hint: '성공 시 고가 유물 + 95 CR · 실패 시 실드 손상 & 해적 호출',
+        effect: 'risk_hack',
+      },
+      {
+        id: 'scan',
+        label: '원거리 스캔 데이터만 정거장에 전송한다',
+        hint: '안전 · +55 CR · 개척단 평판 +18',
+        effect: 'scan_data',
+      },
+    ],
+  },
+  {
+    id: 'black_market',
+    icon: '🕵️',
+    title: '방랑 암시장 상인 "지그재그"',
+    desc: '낡은 화물선이 은밀하게 통신을 걸어왔습니다. "어이, 파일럿! 정거장보다 훨씬 싼 값에 물건을 넘겨주지. 어때?"',
+    choices: [
+      {
+        id: 'mystery_box',
+        label: '미확인 밀수 상자를 산다 (-60 CR)',
+        hint: '희귀 화물 2~3개 또는 크레딧 대박 획득 · 상인회 평판 +10',
+        cost: 60,
+        effect: 'mystery_box',
+      },
+      {
+        id: 'field_repair',
+        label: '긴급 야전 수리팩을 구매한다 (-30 CR)',
+        hint: '선체 체력과 실드 100% 즉시 회복',
+        cost: 30,
+        effect: 'full_repair',
+      },
+      {
+        id: 'decline',
+        label: '정중히 거절하고 지나간다',
+        hint: '안전 · 변동 없음',
+        effect: 'leave',
+      },
+    ],
+  },
+  {
+    id: 'escape_pod',
+    icon: '🆘',
+    title: '해적에게 쫓기는 탈출 포드',
+    desc: '파손된 상선에서 탈출한 구명 포드가 구조 신호를 보내고 있습니다. 멀리서 해적 정찰기의 열원이 감지됩니다.',
+    choices: [
+      {
+        id: 'rescue',
+        label: '직접 구조해 선실에 태운다',
+        hint: '사례금 +90 CR · 개척단 평판 +25 · 해적 1기 접근',
+        effect: 'rescue_pod',
+      },
+      {
+        id: 'relay',
+        label: '정거장 구난대에 좌표만 중계한다',
+        hint: '안전 · +35 CR · 상인회 평판 +12',
+        effect: 'relay_pod',
+      },
+      {
+        id: 'loot_pod',
+        label: '주변에 흩어진 화물 컨테이너만 챙긴다',
+        hint: '희귀 화물 2개 획득 · 개척단 평판 -10',
+        effect: 'loot_pod',
+      },
+    ],
+  },
+  {
+    id: 'drone_dock',
+    icon: '🤖',
+    title: '버려진 자동 채굴 드론 도크',
+    desc: '전력이 끊긴 소형 채굴 기지가 소행성 사이에 숨어 있습니다. 보조 배터리를 연결하면 아직 작동할 것 같습니다.',
+    choices: [
+      {
+        id: 'reboot',
+        label: '드론 도크를 재가동해 광석을 넘겨받는다',
+        hint: '12초간 오버클럭 버프 + 광석 2개 즉시 적재 · 개척단 +15',
+        effect: 'drone_overclock',
+      },
+      {
+        id: 'dismantle',
+        label: '핵심 부품만 깔끔하게 분해해 챙긴다',
+        hint: '고급 화물 1개 + 45 CR · 상인회 +12',
+        effect: 'drone_dismantle',
+      },
+    ],
+  },
+  {
+    id: 'nebula_pocket',
+    icon: '🌌',
+    title: '고농축 성운 결정 지대',
+    desc: '방사선이 약간 흐르는 아름다운 성운 틈새에 희귀 결정이 반짝이고 있습니다.',
+    choices: [
+      {
+        id: 'dive_in',
+        label: '실드를 믿고 안쪽으로 진입해 채집한다',
+        hint: '희귀/양자 화물 2개 획득 · 선체 내구도 -15%',
+        effect: 'nebula_risk',
+      },
+      {
+        id: 'edge_sample',
+        label: '안전한 외곽에서 샘플만 채취한다',
+        hint: '안전 · +45 CR · 개척단 +14',
+        effect: 'nebula_safe',
+      },
+    ],
+  },
+  {
+    id: 'merc_contract',
+    icon: '⚔️',
+    title: '방랑 용병대의 합동 작전 제안',
+    desc: '인근을 순찰하던 용병 편대가 통신을 보냈습니다. "근처에 해적들이 들끓고 있소. 함께 쓸어버릴 생각 있나?"',
+    choices: [
+      {
+        id: 'join_merc',
+        label: '합동 작전을 수락한다!',
+        hint: '우호 용병 봇 1척 즉시 합류 + 현상금 길드 평판 +20 + 40 CR',
+        effect: 'summon_merc',
+      },
+      {
+        id: 'share_intel',
+        label: '해적 위치 정보만 공유하고 갈 길을 간다',
+        hint: '안전 · +30 CR · 현상금 길드 평판 +10',
+        effect: 'intel_merc',
+      },
+    ],
+  },
+  {
+    id: 'repair_buoy',
+    icon: '🔧',
+    title: '구형 자동 정비 위성',
+    desc: '항로 안전을 위해 설치됐던 정비 부표가 아직 예비 나노봇을 보관하고 있습니다.',
+    choices: [
+      {
+        id: 'free_heal',
+        label: '무료 응급 선체 수리를 받는다',
+        hint: '체력 +45%, 실드 100% 회복',
+        effect: 'free_heal',
+      },
+      {
+        id: 'trade_nano',
+        label: '예비 화물과 나노 코어를 교환한다 (-40 CR)',
+        hint: '고가 화물 2개 획득 · 상인회 평판 +15',
+        cost: 40,
+        effect: 'trade_nano',
+      },
+    ],
+  },
+  {
+    id: 'ghost_signal',
+    icon: '📡',
+    title: '미지의 심우주 공명 신호',
+    desc: '규칙적인 펄스 신호가 오래된 난파선 잔해 속에서 울려 퍼집니다. 함대 전체가 주목할 만한 발견입니다.',
+    choices: [
+      {
+        id: 'open_vault',
+        label: '잔해 격벽을 열어 보관함을 확보한다',
+        hint: '고대 유물/AI 코어 1개 획득 · 해적 1기 경보 발동',
+        effect: 'vault_open',
+      },
+      {
+        id: 'broadcast',
+        label: '정거장 공동 프로젝트에 신호를 기증한다',
+        hint: '공동 프로젝트 +65 기여 · +50 CR · 개척단 +20',
+        effect: 'vault_donate',
+      },
+    ],
+  },
+];
+
 export const TUTORIAL_STEPS = [
   {
     step: 0,
