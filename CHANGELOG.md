@@ -1,6 +1,10 @@
 # Changelog
 
 ## 2026-12-06
+- **v0.4 콘텐츠 확장 — 다중 정거장 교역 · 함선 도색 · 실시간 WebSocket 멀티플레이 (`docs/GDD.md`, `server.js`, `src/network.js`, `src/data.js`, `src/sprites.js`, `src/simulation.js`, `src/renderer.js`, `src/ui.js`, `src/main.js`, `index.html`, `styles.css`):**
+  - **3대 정거장 & 시세 차익 교역:** `드리프트우드 광산 기지(Tier 1)` · `아우라 무역 허브(Tier 2)` · `섀도우 암시장 전초기지(Tier 3)`별 특산 교역품 매입(`정제 합금`·`항해 칩셋`·`심우주 밀수품`) 및 정거장별 우대 시세/변동 시세 적용
+  - **함선 외형 커스터마이징:** 6종 선체 픽셀 도색 스킨 및 5종 엔진 궤적 색상(스펙트럼 포함) 구매·장착 지원
+  - **실시간 WebSocket 멀티플레이어:** Node.js 무의존성 RFC 6455 WebSocket 서버(`/ws`)와 자동 재접속 클라이언트로 같은 성계 유저 함선 위치·도색·신호탄 실시간 동기화
 - **v0.3 콘텐츠 확장 — AI 윙맨 편대 육성 & 특화 함선 빌드 (`docs/GDD.md`, `src/data.js`, `src/simulation.js`, `src/renderer.js`, `src/ui.js`, `index.html`, `styles.css`):**
   - **정거장 선술집 (`4. 선술집 (동료)`):** 개성 있는 AI 동료 파일럿 5인(코코·카일·리나·제트·볼트) 영입 및 최대 2인 편대 동행, 공동 활동 경험치(EXP)로 Lv.1 → Lv.5 영구 성장
   - **특화 함선 빌드 모듈 3종:** `전투 드론 베이`(주변 회전 자동 전투 드론 3기 전개), `레일건 스나이퍼`(460px 초장거리 빔 저격), `스텔스 클로킹 모듈`(7초 반투명 은신·어그로 해제·이동 +45%)

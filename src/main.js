@@ -1,6 +1,7 @@
 import { GameSimulation } from './simulation.js';
 import { GameRenderer } from './renderer.js';
 import { GameUI } from './ui.js';
+import { MultiplayerClient } from './network.js';
 
 const canvas = document.getElementById('game-canvas');
 const radarCanvas = document.getElementById('radar-canvas');
@@ -8,6 +9,9 @@ const radarCanvas = document.getElementById('radar-canvas');
 const sim = new GameSimulation();
 const renderer = new GameRenderer(canvas, radarCanvas);
 const ui = new GameUI(sim, renderer);
+const mp = new MultiplayerClient(sim);
+sim.onBeaconSent = (kind, x, y) => mp.sendBeacon(kind, x, y);
+mp.start();
 
 renderer.resize();
 window.addEventListener('resize', () => renderer.resize());

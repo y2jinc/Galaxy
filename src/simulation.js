@@ -14,6 +14,9 @@ import {
   ENCOUNTER_TEMPLATES,
   WINGMEN_ROSTER,
   WINGMAN_EXP_TABLE,
+  STATIONS,
+  SHIP_PAINTS,
+  ENGINE_TRAILS,
   TUTORIAL_STEPS,
   TUTORIAL_DONE_STEP,
   findModule,
@@ -67,6 +70,11 @@ export function createDefaultProfile() {
       utility: ['miner_1'],
     },
     sectorId: 'tier1',
+    dockedStationId: 'tier1',
+    paintId: 'cyan',
+    ownedPaints: ['cyan', 'amber'],
+    trailId: 'mint',
+    ownedTrails: ['mint', 'gold'],
     preset: 'mine',
     autoWarpHp: true,
     autoWarpFull: false,
@@ -118,6 +126,11 @@ export class GameSimulation {
     this.beacons = [];
     this.anomalies = [];
     this.drones = [];
+    this.remotePeers = new Map();
+    this.mpConnected = false;
+    this.onlinePlayersCount = 1;
+    this.onBeaconSent = null;
+    this.marketTrends = {};
     this.activeEncounter = null;
     this.encounterResult = null;
     this.logs = [];
@@ -136,6 +149,7 @@ export class GameSimulation {
     this.ambientTraderTimer = 14;
     this.lastAlertState = null;
 
+    this.rollMarketTrends();
     if (!this.profile.availableContracts || this.profile.availableContracts.length === 0) {
       this.refreshContracts(false);
     }
@@ -161,6 +175,11 @@ export class GameSimulation {
         activeContracts: Array.isArray(parsed.activeContracts) ? parsed.activeContracts : [],
         hiredWingmen: Array.isArray(parsed.hiredWingmen) ? parsed.hiredWingmen : [],
         activeWingmen: Array.isArray(parsed.activeWingmen) ? parsed.activeWingmen : [],
+        ownedPaints: Array.isArray(parsed.ownedPaints) ? parsed.ownedPaints : ['cyan', 'amber'],
+        ownedTrails: Array.isArray(parsed.ownedTrails) ? parsed.ownedTrails : ['mint', 'gold'],
+        paintId: parsed.paintId || 'cyan',
+        trailId: parsed.trailId || 'mint',
+        dockedStationId: parsed.dockedStationId || parsed.sectorId || 'tier1',
         tutorialFlags: { ...base.tutorialFlags, ...(parsed.tutorialFlags || {}) },
         tutorialStep: typeof parsed.tutorialStep === 'number' ? parsed.tutorialStep : 0,
         stats: { ...base.stats, ...(parsed.stats || {}) },
@@ -283,6 +302,161 @@ export class GameSimulation {
     this.createPlayerEntity(true);
     this.addLog('튜토리얼', '튜토리얼을 처음부터 다시 시작합니다.', 'info');
     this.saveProfile();
+  }
+
+  getCurrentStation() {
+    const id = this.docked ? (this.profile.dockedStationId || this.sector.id) : this.sector.id;
+    return STATIONS[id] || STATIONS.tier1;
+  }
+
+  rollMarketTrends() {
+    this.marketTrends = {};
+    for (const id of Object.keys(LOOT_ITEMS)) {
+      this.marketTrends[id] = Number((0.92 + Math.random() * 0.24).toFixed(2));
+    }
+  }
+
+  getItemSellPrice(itemId, stationId = this.getCurrentStation().id) {
+    const item = LOOT_ITEMS[itemId];
+    if (!item) return 0;
+    const st = STATIONS[stationId] || STATIONS.tier1;
+    const stationBonus = st.priceBonus?.[itemId] || 1.0;
+    const trend = this.marketTrends[itemId] || 1.0;
+    return Math.max(1, Math.round(item.value * stationBonus * trend * this.getTradeMultiplier()));
+  }
+
+  buyTradeGood(itemId) {
+    const item = LOOT_ITEMS[itemId];
+    const stats = this.getPlayerDerivedStats();
+    if (!item || !item.buyPrice) return false;
+    if (this.profile.unbankedCargo.length >= stats.cargoCap) {
+      this.showToast('화물칸이 가득 차 교역품을 실을 수 없습니다.');
+      return false;
+    }
+    if (this.profile.credits < item.buyPrice) {
+      this.showToast('크레딧이 부족합니다.');
+      return false;
+    }
+    this.profile.credits -= item.buyPrice;
+    this.profile.unbankedCargo.push(itemId);
+    this.addLog('교역', `[${item.name}] 1개를 ${item.buyPrice} CR에 매입했습니다. 다른 정거장에 판매해 차익을 얻으세요!`, 'info');
+    audio.playChime(587.33, 0.1, 0.04);
+    this.saveProfile();
+    return true;
+  }
+
+  buyOrEquipPaint(paintId) {
+    const p = SHIP_PAINTS[paintId];
+    if (!p) return false;
+    if (!this.profile.ownedPaints.includes(paintId)) {
+      if (this.profile.credits < p.price) return false;
+      this.profile.credits -= p.price;
+      this.profile.ownedPaints.push(paintId);
+      this.addLog('도색', `함선 도색 [${p.name}]을(를) 구매했습니다!`, 'good');
+      audio.playSell();
+    }
+    this.profile.paintId = paintId;
+    if (this.player) this.player.paintId = paintId;
+    this.saveProfile();
+    return true;
+  }
+
+  buyOrEquipTrail(trailId) {
+    const tr = ENGINE_TRAILS[trailId];
+    if (!tr) return false;
+    if (!this.profile.ownedTrails.includes(trailId)) {
+      if (this.profile.credits < tr.price) return false;
+      this.profile.credits -= tr.price;
+      this.profile.ownedTrails.push(trailId);
+      this.addLog('도색', `엔진 궤적 [${tr.name}]을(를) 구매했습니다!`, 'good');
+      audio.playSell();
+    }
+    this.profile.trailId = trailId;
+    this.saveProfile();
+    return true;
+  }
+
+  getPlayerTrailColor(trailId = this.profile.trailId) {
+    const tr = ENGINE_TRAILS[trailId] || ENGINE_TRAILS.mint;
+    if (tr.color === 'rainbow') {
+      const palette = ['#6be3d4', '#7cc4ff', '#c792ff', '#ff85a2', '#ffd978', '#7ce38b'];
+      return palette[Math.floor(this.time * 5) % palette.length];
+    }
+    return tr.color;
+  }
+
+  // --- Real-Time Multiplayer Peers ---
+
+  syncRemotePeers(peers) {
+    const seen = new Set();
+    for (const raw of peers) {
+      if (raw.docked) continue;
+      seen.add(raw.id);
+      const existing = this.remotePeers.get(raw.id);
+      if (existing) {
+        existing.targetX = raw.x;
+        existing.targetY = raw.y;
+        existing.targetAngle = raw.angle;
+        existing.callsign = `👤 ${raw.callsign}`;
+        existing.sprite = raw.sprite || 'drifter';
+        existing.paintId = raw.paintId || 'cyan';
+        existing.trailId = raw.trailId || 'mint';
+        existing.hp = raw.hp;
+        existing.maxHp = raw.maxHp;
+        existing.shield = raw.shield;
+        existing.maxShield = raw.maxShield;
+        existing.warpActive = raw.warpActive;
+        existing.cloakTimer = raw.cloakTimer || 0;
+        existing.bubble = raw.bubble ? { text: raw.bubble, life: 1, maxLife: 1 } : null;
+      } else {
+        this.remotePeers.set(raw.id, {
+          id: raw.id,
+          isPlayer: false,
+          isRemotePlayer: true,
+          faction: 'ally',
+          role: 'remote',
+          callsign: `👤 ${raw.callsign}`,
+          sprite: raw.sprite || 'drifter',
+          paintId: raw.paintId || 'cyan',
+          trailId: raw.trailId || 'mint',
+          x: raw.x,
+          y: raw.y,
+          targetX: raw.x,
+          targetY: raw.y,
+          angle: raw.angle || 0,
+          targetAngle: raw.angle || 0,
+          radius: 15,
+          hp: raw.hp || 100,
+          maxHp: raw.maxHp || 100,
+          shield: raw.shield || 50,
+          maxShield: raw.maxShield || 50,
+          warpActive: Boolean(raw.warpActive),
+          cloakTimer: raw.cloakTimer || 0,
+          shieldPulse: 0,
+          bubble: raw.bubble ? { text: raw.bubble, life: 1, maxLife: 1 } : null,
+          trailTimer: 0,
+        });
+      }
+    }
+    for (const id of [...this.remotePeers.keys()]) {
+      if (!seen.has(id)) this.remotePeers.delete(id);
+    }
+  }
+
+  receiveRemoteBeacon(msg) {
+    this.beacons.push({
+      id: uid(),
+      kind: msg.kind,
+      x: msg.x,
+      y: msg.y,
+      life: 9.0,
+      maxLife: 9.0,
+      ownerId: msg.fromId,
+    });
+    const label = msg.kind === 'distress' ? '🆘 구조 요청' : '💎 광맥/집결 신호';
+    this.addLog('멀티', `👤 ${msg.callsign}님이 [${label}] 신호탄을 발사했습니다!`, msg.kind === 'distress' ? 'warn' : 'info');
+    this.showToast(`👤 ${msg.callsign}: ${label} 발신!`);
+    audio.playBeacon(msg.kind === 'distress');
   }
 
   getFactionLevel(factionId) {
@@ -991,6 +1165,7 @@ export class GameSimulation {
       role: 'player',
       callsign: this.profile.callsign,
       sprite: stats.hull.sprite,
+      paintId: this.profile.paintId || 'cyan',
       x: resetPos ? STATION_POS.x + 86 : (this.player?.x ?? STATION_POS.x + 86),
       y: resetPos ? STATION_POS.y + randRange(-25, 25) : (this.player?.y ?? STATION_POS.y),
       vx: 0,
@@ -1030,6 +1205,7 @@ export class GameSimulation {
     const hpRatio = this.player.maxHp > 0 ? this.player.hp / this.player.maxHp : 1;
     this.player.callsign = this.profile.callsign;
     this.player.sprite = stats.hull.sprite;
+    this.player.paintId = this.profile.paintId || 'cyan';
     this.player.maxHp = stats.maxHp;
     this.player.hp = clamp(Math.round(stats.maxHp * hpRatio), 1, stats.maxHp);
     this.player.maxShield = stats.maxShield;
@@ -1530,6 +1706,10 @@ export class GameSimulation {
       this.advanceTutorial(6);
     }
 
+    if (this.onBeaconSent) {
+      this.onBeaconSent(kind, this.player.x, this.player.y);
+    }
+
     return true;
   }
 
@@ -1627,12 +1807,8 @@ export class GameSimulation {
     return 1.0 + commBonus + merchBonus;
   }
 
-  getUnbankedValue() {
-    const mult = this.getTradeMultiplier();
-    return this.profile.unbankedCargo.reduce((sum, id) => {
-      const item = LOOT_ITEMS[id];
-      return sum + (item ? Math.round(item.value * mult) : 0);
-    }, 0);
+  getUnbankedValue(stationId = this.getCurrentStation().id) {
+    return this.profile.unbankedCargo.reduce((sum, id) => sum + this.getItemSellPrice(id, stationId), 0);
   }
 
   sellAllCargo() {
@@ -1754,6 +1930,27 @@ export class GameSimulation {
 
     for (const s of this.ships) {
       this.updateAIShip(s, clampedDt);
+    }
+
+    // Smoothly interpolate connected multiplayer peers
+    for (const peer of this.remotePeers.values()) {
+      peer.x += (peer.targetX - peer.x) * Math.min(1, clampedDt * 9);
+      peer.y += (peer.targetY - peer.y) * Math.min(1, clampedDt * 9);
+      peer.angle = angleLerp(peer.angle, peer.targetAngle, Math.min(1, clampedDt * 10));
+      peer.trailTimer -= clampedDt;
+      if (peer.trailTimer <= 0 && Math.hypot(peer.targetX - peer.x, peer.targetY - peer.y) > 2) {
+        peer.trailTimer = 0.1;
+        this.particles.push({
+          x: peer.x - Math.cos(peer.angle) * 14,
+          y: peer.y - Math.sin(peer.angle) * 14,
+          vx: 0,
+          vy: 0,
+          color: this.getPlayerTrailColor(peer.trailId),
+          life: 0.36,
+          maxLife: 0.36,
+          size: 2,
+        });
+      }
     }
 
     this.updateProjectiles(clampedDt);
@@ -2173,7 +2370,7 @@ export class GameSimulation {
     }
 
     // Gently return to station dock if flying right into station while cargo full? Keep warp explicit for extraction tension!
-    this.integratePosition(p, dt, '#6be3d4');
+    this.integratePosition(p, dt, this.getPlayerTrailColor());
   }
 
   tryMineAsteroid(p, ast, dt, stats) {
@@ -2909,6 +3106,8 @@ export class GameSimulation {
     this.player.warpActive = false;
     this.player.warpProgress = 0;
     this.player.statusText = '정거장 도킹 중';
+    this.profile.dockedStationId = this.sector.id;
+    this.rollMarketTrends();
     this.docked = true;
     this.clearWingmenFromSpace();
     this.profile.stats.extractions += 1;
@@ -2974,6 +3173,8 @@ export class GameSimulation {
     p.warpActive = false;
     p.warpProgress = 0;
     p.statusText = '구난선 예인 복귀';
+    this.profile.dockedStationId = this.sector.id;
+    this.rollMarketTrends();
     this.docked = true;
     this.clearWingmenFromSpace();
 

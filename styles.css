@@ -344,6 +344,62 @@ html, body {
   border: 1px solid var(--border);
 }
 
+.trade-box {
+  margin-top: 10px;
+  padding: 9px 10px;
+  background: #131d38;
+  border: 1px solid rgba(242, 196, 109, 0.45);
+}
+
+.trade-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+}
+
+.swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.swatch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #101930;
+  border: 2px solid var(--border);
+  color: var(--text);
+  padding: 6px 10px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.swatch-btn.equipped {
+  border-color: var(--cyan);
+  background: rgba(107, 227, 212, 0.12);
+  font-weight: 700;
+}
+
+.swatch-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.swatch-dot {
+  width: 12px;
+  height: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  display: inline-block;
+}
+
+.swatch-dot.rainbow {
+  background: linear-gradient(90deg, #6be3d4, #c792ff, #ffd978, #ff7d8a);
+}
+
 .tracker-top {
   display: flex;
   justify-content: space-between;

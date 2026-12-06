@@ -8,6 +8,9 @@ import {
   FACTIONS,
   WINGMEN_ROSTER,
   WINGMAN_EXP_TABLE,
+  STATIONS,
+  SHIP_PAINTS,
+  ENGINE_TRAILS,
   TUTORIAL_STEPS,
 } from './data.js';
 import { audio } from './audio.js';
@@ -74,6 +77,8 @@ export class GameUI {
       actWarpSub: document.getElementById('act-warp-sub'),
 
       stationModal: document.getElementById('station-modal'),
+      stationTitle: document.getElementById('station-title'),
+      stationSub: document.getElementById('station-sub'),
       stationTutorial: document.getElementById('station-tutorial'),
       stationBody: document.getElementById('station-body'),
       stationCredits: document.getElementById('station-credits'),
@@ -372,11 +377,17 @@ export class GameUI {
     const tutInfo = sim.getTutorialInfo();
     const step = sim.profile.tutorialStep;
 
-    // Top bar (progressive visibility)
+    // Top bar (progressive visibility + live Multiplayer count)
     this.el.sectorBadge.textContent = `${sim.sector.name} ${sim.sector.stars}`;
     const aiCount = sim.ships.length;
-    const totalCount = aiCount + (sim.docked ? 0 : 1);
-    this.el.popBadge.textContent = `👥 섹터 함선: ${totalCount} (AI ${aiCount}${sim.docked ? '' : ' + 나'})`;
+    const remoteInSector = sim.remotePeers.size;
+    const realPlayersInSector = remoteInSector + (sim.docked ? 0 : 1);
+    const totalCount = aiCount + realPlayersInSector;
+    if (sim.mpConnected) {
+      this.el.popBadge.textContent = `🌐 온라인 ${sim.onlinePlayersCount}명 · 섹터 ${totalCount}척 (유저 ${realPlayersInSector} + AI ${aiCount})`;
+    } else {
+      this.el.popBadge.textContent = `👥 섹터 함선: ${totalCount} (AI ${aiCount}${sim.docked ? '' : ' + 나'})`;
+    }
     this.el.commBadge.textContent = `🛰 정거장 Lv.${sim.getCommunityLevel()}`;
     this.el.commBadge.classList.toggle('hidden', !unlocks.community);
     this.el.btnOpenDock.classList.toggle('hidden', !sim.docked && !unlocks.warp);
@@ -539,6 +550,14 @@ export class GameUI {
     const tutInfo = sim.getTutorialInfo();
     const step = sim.profile.tutorialStep;
 
+    const curStation = sim.getCurrentStation();
+    if (this.el.stationTitle) {
+      this.el.stationTitle.textContent = `🛰 ${curStation.name}`;
+    }
+    if (this.el.stationSub) {
+      this.el.stationSub.textContent = `${curStation.tagline} · 시세 우대: ${curStation.bonusHint}`;
+    }
+
     this.el.stationCredits.textContent = `${sim.profile.credits.toLocaleString()} CR`;
 
     // Tab states
@@ -635,13 +654,13 @@ export class GameUI {
       this.selectedSectorId = 'tier1';
     }
 
-    const mult = sim.getTradeMultiplier();
+    const curStation = sim.getCurrentStation();
     const counts = {};
     for (const id of sim.profile.unbankedCargo) {
       counts[id] = (counts[id] || 0) + 1;
     }
     const cargoEntries = Object.entries(counts);
-    const totalVal = sim.getUnbankedValue();
+    const totalVal = sim.getUnbankedValue(curStation.id);
     const repairCost = sim.getRepairCost();
     const hp = sim.player ? Math.ceil(sim.player.hp) : 120;
     const maxHp = sim.player ? sim.player.maxHp : 120;
@@ -658,18 +677,22 @@ export class GameUI {
         ? cargoEntries
             .map(([id, cnt]) => {
               const item = LOOT_ITEMS[id];
-              const sub = Math.round(item.value * mult) * cnt;
+              const unit = sim.getItemSellPrice(id, curStation.id);
+              const sub = unit * cnt;
+              const stationRate = curStation.priceBonus?.[id] || 1.0;
+              const bonusTag = stationRate > 1.05 ? ` <span style="color:#7ce38b; font-size:10.5px;">(우대 ${stationRate}x)</span>` : '';
               return `<div class="cargo-item">
-                <span style="color:${item.color}">${item.name} × ${cnt}</span>
+                <span style="color:${item.color}">${item.name} × ${cnt}${bonusTag}</span>
                 <span>+${sub} CR</span>
               </div>`;
             })
             .join('')
-        : `<div class="sector-desc">보유 중인 미정산 화물이 없습니다. 의뢰를 수주하거나 출항하여 광석·유물을 모아보세요!</div>`;
+        : `<div class="sector-desc">보유 중인 미정산 화물이 없습니다. 의뢰를 수주하거나 교역품/광석을 모아보세요!</div>`;
 
     const sectorHtml = Object.values(SECTORS)
       .map((sec) => {
         const locked = sec.tier > 1 && !unlocks.advancedSectors;
+        const stInfo = STATIONS[sec.id];
         const uniqueOres = [...new Set(sec.orePool)];
         const oreTags = uniqueOres
           .map((id) => {
@@ -686,11 +709,35 @@ export class GameUI {
             <span style="color:${sec.tier === 3 ? '#e86a73' : sec.tier === 2 ? '#f2c46d' : '#6be3d4'}">${locked ? '튜토리얼 완료 시 해금' : `${sec.stars} ${sec.riskLabel}`}</span>
           </div>
           <div class="sector-desc">${sec.desc}</div>
+          <div class="sector-desc" style="color:#a9c4eb; margin-top:3px;">🛰 ${stInfo.name} · ${stInfo.bonusHint}</div>
           <div class="sector-ores"><span class="ore-lbl">획득 광물:</span> ${oreTags} ${richTag}</div>
         </div>`;
       })
       .join('');
 
+    const tradeGood = LOOT_ITEMS[curStation.sellGoodId];
+    const stats = sim.getPlayerDerivedStats();
+    const canBuyTrade =
+      tradeGood &&
+      sim.profile.credits >= tradeGood.buyPrice &&
+      sim.profile.unbankedCargo.length < stats.cargoCap;
+    const tradeBoxHtml =
+      unlocks.advancedSectors && tradeGood
+        ? `<div class="trade-box">
+             <div style="font-size:11.5px; font-weight:700; color:#ffd978;">🏪 이 정거장 특산 교역품 (다른 성계 판매 시 고수익)</div>
+             <div class="trade-row">
+               <div>
+                 <div style="color:${tradeGood.color}; font-weight:700;">${tradeGood.name}</div>
+                 <div class="sector-desc">매입가 ${tradeGood.buyPrice} CR · 화물칸 ${sim.profile.unbankedCargo.length}/${stats.cargoCap}</div>
+               </div>
+               <button id="btn-buy-trade" class="icon-btn accent-btn" ${!canBuyTrade ? 'disabled' : ''}>
+                 📦 1개 매입 (-${tradeGood.buyPrice} CR)
+               </button>
+             </div>
+           </div>`
+        : '';
+
+    const mult = sim.getTradeMultiplier();
     const bonusPct = Math.round((mult - 1) * 100);
     const pulseSell = step === 3 && totalVal > 0;
     const pulseLaunch = step === 4 && sim.hasBoughtAnyUpgrade();
@@ -699,11 +746,12 @@ export class GameUI {
       ${summaryHtml}
       <div class="two-col">
         <div class="card-box">
-          <h2>📦 미정산 화물 &amp; 정비</h2>
+          <h2>📦 미정산 화물 &amp; 정거장 교역</h2>
           <div class="cargo-list">${cargoHtml}</div>
           <button id="btn-sell-all" class="secondary-btn ${pulseSell ? 'tutorial-pulse' : ''}" ${totalVal <= 0 ? 'disabled' : ''}>
             💰 화물 일괄 판매 (+${totalVal.toLocaleString()} CR${bonusPct > 0 ? `, 보너스 +${bonusPct}%` : ''})
           </button>
+          ${tradeBoxHtml}
           <div style="margin-top:12px; padding-top:10px; border-top:1px solid #26365c;">
             <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
               <span>선체 내구도</span>
@@ -731,6 +779,11 @@ export class GameUI {
 
     document.getElementById('btn-sell-all')?.addEventListener('click', () => {
       sim.sellAllCargo();
+      this.renderStation();
+    });
+
+    document.getElementById('btn-buy-trade')?.addEventListener('click', () => {
+      sim.buyTradeGood(curStation.sellGoodId);
       this.renderStation();
     });
 
@@ -894,11 +947,57 @@ export class GameUI {
       })
       .join('');
 
+    const paintBtns = Object.values(SHIP_PAINTS)
+      .map((pt) => {
+        const owned = sim.profile.ownedPaints.includes(pt.id);
+        const equipped = sim.profile.paintId === pt.id;
+        const canBuy = sim.profile.credits >= pt.price;
+        return `
+          <button class="swatch-btn btn-paint ${equipped ? 'equipped' : ''}" data-paint="${pt.id}" ${!owned && !canBuy ? 'disabled' : ''}>
+            <span class="swatch-dot" style="background:${pt.preview};"></span>
+            <span>${pt.name}${equipped ? ' ✔' : owned ? '' : ` (${pt.price} CR)`}</span>
+          </button>`;
+      })
+      .join('');
+
+    const trailBtns = Object.values(ENGINE_TRAILS)
+      .map((tr) => {
+        const owned = sim.profile.ownedTrails.includes(tr.id);
+        const equipped = sim.profile.trailId === tr.id;
+        const canBuy = sim.profile.credits >= tr.price;
+        const dotCls = tr.color === 'rainbow' ? 'swatch-dot rainbow' : 'swatch-dot';
+        const dotStyle = tr.color === 'rainbow' ? '' : `background:${tr.color};`;
+        return `
+          <button class="swatch-btn btn-trail ${equipped ? 'equipped' : ''}" data-trail="${tr.id}" ${!owned && !canBuy ? 'disabled' : ''}>
+            <span class="${dotCls}" style="${dotStyle}"></span>
+            <span>${tr.name}${equipped ? ' ✔' : owned ? '' : ` (${tr.price} CR)`}</span>
+          </button>`;
+      })
+      .join('');
+
     this.el.stationBody.innerHTML = `
+      <div class="section-heading">🎨 함선 도색 &amp; 엔진 궤적 커스터마이징</div>
+      <div class="swatch-row">${paintBtns}</div>
+      <div class="swatch-row">${trailBtns}</div>
+
       <div class="section-heading">🚀 선체 (Hull) — 내 함선 1척의 역할 결정</div>
       <div class="shop-grid">${hullsHtml}</div>
       ${modulesHtml}
     `;
+
+    document.querySelectorAll('.btn-paint').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sim.buyOrEquipPaint(btn.dataset.paint);
+        this.renderStation();
+      });
+    });
+
+    document.querySelectorAll('.btn-trail').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sim.buyOrEquipTrail(btn.dataset.trail);
+        this.renderStation();
+      });
+    });
 
     document.querySelectorAll('.btn-hull').forEach((btn) => {
       btn.addEventListener('click', () => {

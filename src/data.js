@@ -280,6 +280,90 @@ export const LOOT_ITEMS = {
   ai_core: { id: 'ai_core', name: '구형 AI 코어', value: 98, color: '#c792ff', rarity: 'rare' },
   quantum: { id: 'quantum', name: '양자 수정', value: 145, color: '#6ef5b8', rarity: 'rare' },
   relic: { id: 'relic', name: '고대 성간 유물', value: 245, color: '#ffd978', rarity: 'epic' },
+  // Multi-station Trade Goods
+  alloy_pack: { id: 'alloy_pack', name: '정제 합금 (교역품)', value: 50, buyPrice: 45, color: '#a8d1ff', rarity: 'trade', origin: 'tier1' },
+  nav_chip: { id: 'nav_chip', name: '항해 칩셋 (교역품)', value: 92, buyPrice: 85, color: '#8ef0d4', rarity: 'trade', origin: 'tier2' },
+  contraband: { id: 'contraband', name: '심우주 밀수품 (교역품)', value: 130, buyPrice: 120, color: '#e69cff', rarity: 'trade', origin: 'tier3' },
+};
+
+export const STATIONS = {
+  tier1: {
+    id: 'tier1',
+    name: '드리프트우드 광산 기지',
+    tagline: '초보 파일럿과 광부들이 모이는 따뜻한 변경 정거장',
+    sellGoodId: 'alloy_pack',
+    priceBonus: { contraband: 2.1, nav_chip: 1.45, scrap: 1.15 },
+    bonusHint: '심우주 밀수품 2.1x · 항해 칩셋 1.45x · 고철 +15%',
+  },
+  tier2: {
+    id: 'tier2',
+    name: '아우라 무역 허브',
+    tagline: '성간 상단과 용병들이 교차하는 중심 교역소',
+    sellGoodId: 'nav_chip',
+    priceBonus: { alloy_pack: 1.65, iron: 1.25, silicon: 1.25, cobalt: 1.2 },
+    bonusHint: '정제 합금 1.65x · 철/실리콘 +25% · 코발트 +20%',
+  },
+  tier3: {
+    id: 'tier3',
+    name: '섀도우 암시장 전초기지',
+    tagline: '고위험 유물과 밀수품이 거래되는 심우주 은신처',
+    sellGoodId: 'contraband',
+    priceBonus: { nav_chip: 1.7, alloy_pack: 1.9, quantum: 1.35, relic: 1.35, ai_core: 1.3 },
+    bonusHint: '정제 합금 1.9x · 항해 칩셋 1.7x · 유물/양자수정 +35%',
+  },
+};
+
+export const SHIP_PAINTS = {
+  cyan: {
+    id: 'cyan',
+    name: '딥 시안 (기본)',
+    price: 0,
+    preview: '#6be3d4',
+    map: null,
+  },
+  amber: {
+    id: 'amber',
+    name: '선셋 앰버',
+    price: 0,
+    preview: '#f2b86d',
+    map: { b: '#8f6234', l: '#e0a960', c: '#ffe08a', e: '#ff9666' },
+  },
+  crimson: {
+    id: 'crimson',
+    name: '크림슨 레이더',
+    price: 150,
+    preview: '#e86a73',
+    map: { b: '#873344', l: '#d65c6e', c: '#ffba82', e: '#ff6e7c' },
+  },
+  emerald: {
+    id: 'emerald',
+    name: '에메랄드 가디언',
+    price: 180,
+    preview: '#7ce38b',
+    map: { b: '#2f7a57', l: '#62c788', c: '#b8ffd0', e: '#6ef5d2' },
+  },
+  violet: {
+    id: 'violet',
+    name: '바이올렛 노바',
+    price: 240,
+    preview: '#c792ff',
+    map: { b: '#5a3b8c', l: '#9d72e0', c: '#e3c7ff', e: '#ff85d0' },
+  },
+  royal: {
+    id: 'royal',
+    name: '골드 로열',
+    price: 350,
+    preview: '#ffd978',
+    map: { b: '#8c6d27', l: '#e8c25a', c: '#ffffff', e: '#7be8ff' },
+  },
+};
+
+export const ENGINE_TRAILS = {
+  mint: { id: 'mint', name: '민트 이온', price: 0, color: '#6be3d4' },
+  gold: { id: 'gold', name: '골드 플라즈마', price: 0, color: '#ffd978' },
+  coral: { id: 'coral', name: '코랄 버너', price: 110, color: '#ff7d8a' },
+  violet: { id: 'violet', name: '바이올렛 워프', price: 140, color: '#c792ff' },
+  spectrum: { id: 'spectrum', name: '스펙트럼', price: 220, color: 'rainbow' },
 };
 
 export const SECTORS = {

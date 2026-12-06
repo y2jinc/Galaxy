@@ -1,3 +1,5 @@
+import { SHIP_PAINTS } from './data.js';
+
 // Procedural 2D pixel-art sprite sheet compiled to offscreen canvases
 // All ships face RIGHT (+X) so rotation matches atan2(vy, vx) directly.
 
@@ -293,12 +295,15 @@ const GRIDS = {
 
 const spriteCache = new Map();
 
-export function getSprite(name, pixelSize = 2) {
-  const key = `${name}_${pixelSize}`;
+export function getSprite(name, pixelSize = 2, paintId = null) {
+  const paintKey = paintId && SHIP_PAINTS[paintId]?.map ? paintId : 'default';
+  const key = `${name}_${pixelSize}_${paintKey}`;
   if (spriteCache.has(key)) return spriteCache.get(key);
 
   const grid = GRIDS[name] || GRIDS.drifter;
-  const palette = PALETTES[name] || PALETTES.drifter;
+  const basePalette = PALETTES[name] || PALETTES.drifter;
+  const paintOverride = paintKey !== 'default' ? SHIP_PAINTS[paintKey].map : null;
+  const palette = paintOverride ? { ...basePalette, ...paintOverride } : basePalette;
   const h = grid.length;
   const w = grid[0].length;
 

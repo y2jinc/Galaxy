@@ -131,6 +131,9 @@ export class GameRenderer {
     for (const s of sim.ships) {
       this.drawShip(ctx, s, sim.time);
     }
+    for (const peer of sim.remotePeers.values()) {
+      this.drawShip(ctx, peer, sim.time);
+    }
     if (!sim.docked && sim.player) {
       this.drawShip(ctx, sim.player, sim.time);
       this.drawDrones(ctx, sim);
@@ -181,7 +184,7 @@ export class GameRenderer {
     ctx.font = '11px monospace';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#8cb6d9';
-    ctx.fillText('드리프트우드 정거장', STATION_POS.x, STATION_POS.y - 48);
+    ctx.fillText(sim.getCurrentStation().name, STATION_POS.x, STATION_POS.y - 48);
   }
 
   drawBeacons(ctx, sim) {
@@ -433,7 +436,7 @@ export class GameRenderer {
 
   drawShip(ctx, ship, time) {
     const pixelScale = ship.role === 'boss' ? 2 : 2;
-    const sp = getSprite(ship.sprite, pixelScale);
+    const sp = getSprite(ship.sprite, pixelScale, ship.paintId || null);
 
     // Player gentle highlight ring
     if (ship.isPlayer) {
@@ -451,12 +454,18 @@ export class GameRenderer {
       ctx.setLineDash([]);
     }
 
-    // Wingman squad soft gold ring
+    // Wingman squad soft gold ring / Remote player bright cyan ring
     if (ship.isWingman) {
       ctx.strokeStyle = 'rgba(242, 196, 109, 0.35)';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.arc(ship.x, ship.y, ship.radius + 5, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (ship.isRemotePlayer) {
+      ctx.strokeStyle = 'rgba(139, 245, 230, 0.45)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(ship.x, ship.y, ship.radius + 6, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -518,10 +527,12 @@ export class GameRenderer {
     }
 
     // Callsign label
-    ctx.font = ship.isPlayer || ship.isWingman ? 'bold 11px monospace' : '10px monospace';
+    ctx.font = ship.isPlayer || ship.isWingman || ship.isRemotePlayer ? 'bold 11px monospace' : '10px monospace';
     ctx.textAlign = 'center';
     ctx.fillStyle = ship.isPlayer
       ? '#6be3d4'
+      : ship.isRemotePlayer
+      ? '#b3fff4'
       : ship.isWingman
       ? '#ffd978'
       : ship.faction === 'pirate'
@@ -634,6 +645,14 @@ export class GameRenderer {
         rctx.fillStyle = s.role === 'trader' ? '#f2c46d' : '#7aa8d9';
         rctx.fillRect(rx - 1, ry - 1, 2, 2);
       }
+    }
+
+    // Remote multiplayer ships on radar
+    for (const peer of sim.remotePeers.values()) {
+      const rx = Math.round(peer.x * sx);
+      const ry = Math.round(peer.y * sy);
+      rctx.fillStyle = '#6be3d4';
+      rctx.fillRect(rx - 2, ry - 2, 4, 4);
     }
 
     // Player dot
