@@ -32,9 +32,19 @@ export class GameUI {
       popBadge: document.getElementById('hud-pop-badge'),
       commBadge: document.getElementById('hud-comm-badge'),
       btnAudio: document.getElementById('btn-audio'),
+      btnRaid: document.getElementById('btn-raid'),
       btnOpenDock: document.getElementById('btn-open-dock'),
       btnZoomIn: document.getElementById('btn-zoom-in'),
       btnZoomOut: document.getElementById('btn-zoom-out'),
+
+      raidHud: document.getElementById('raid-hud'),
+      raidName: document.getElementById('raid-name'),
+      raidHpText: document.getElementById('raid-hp-text'),
+      raidHpFill: document.getElementById('raid-hp-fill'),
+      raidShdFill: document.getElementById('raid-shd-fill'),
+
+      chatForm: document.getElementById('chat-form'),
+      chatInput: document.getElementById('chat-input'),
 
       callsign: document.getElementById('hud-callsign'),
       hullName: document.getElementById('hud-hull-name'),
@@ -99,8 +109,32 @@ export class GameUI {
 
   bindEvents() {
     this.el.btnAudio.addEventListener('click', () => {
-      const on = audio.toggle();
-      this.el.btnAudio.textContent = on ? '🔊 소리' : '🔇 소리';
+      const mode = audio.cycleMode();
+      this.el.btnAudio.textContent =
+        mode === 'bgm' ? '🎵 BGM+소리' : mode === 'sfx' ? '🔊 효과음' : '🔇 음소거';
+    });
+
+    this.el.btnRaid?.addEventListener('click', () => {
+      this.sim.summonCoopRaid();
+    });
+
+    this.el.raidHud?.addEventListener('click', () => {
+      this.sim.focusRaidBoss();
+    });
+
+    document.querySelectorAll('.emote-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.sim.sendEmote(btn.dataset.emote);
+      });
+    });
+
+    this.el.chatForm?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = this.el.chatInput.value.trim();
+      if (!val) return;
+      this.sim.sendChat(val);
+      this.el.chatInput.value = '';
+      this.el.chatInput.blur();
     });
 
     this.el.btnZoomIn.addEventListener('click', () => this.renderer.adjustZoom(0.15));
@@ -390,8 +424,24 @@ export class GameUI {
     }
     this.el.commBadge.textContent = `🛰 정거장 Lv.${sim.getCommunityLevel()}`;
     this.el.commBadge.classList.toggle('hidden', !unlocks.community);
+    this.el.btnRaid?.classList.toggle('hidden', sim.docked || !unlocks.modesAndSkills);
+    if (this.el.btnRaid) {
+      this.el.btnRaid.textContent = sim.activeRaidInfo ? '🔥 보스 집결' : '🔥 레이드 호출';
+    }
     this.el.btnOpenDock.classList.toggle('hidden', !sim.docked && !unlocks.warp);
     this.el.btnOpenDock.textContent = sim.docked ? '🛰 도크 열림' : '🌀 워프 귀환';
+
+    // Raid Boss Top HP Bar
+    if (!sim.docked && sim.activeRaidInfo && !tutInfo) {
+      const b = sim.activeRaidInfo;
+      this.el.raidHud.classList.remove('hidden');
+      this.el.raidName.textContent = `🔥 ${b.name} (클릭해 집중 공격)`;
+      this.el.raidHpText.textContent = `HP ${b.hp}/${b.maxHp}`;
+      this.el.raidHpFill.style.width = `${Math.max(0, Math.min(100, (b.hp / b.maxHp) * 100))}%`;
+      this.el.raidShdFill.style.width = `${b.maxShield > 0 ? Math.max(0, Math.min(100, (b.shield / b.maxShield) * 100)) : 0}%`;
+    } else {
+      this.el.raidHud?.classList.add('hidden');
+    }
 
     // Radar & Comms column (unlocks at Step 5)
     this.el.rightCol.classList.toggle('hidden', !unlocks.radar);

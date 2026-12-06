@@ -81,7 +81,7 @@ export class GameRenderer {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // 2. Soft Parallax Nebulae
+    // 2. Soft Parallax Nebulae & Distant Celestial Backdrop
     ctx.save();
     for (const neb of this.nebulae) {
       const sx = (neb.x - this.cam.x) * 0.45 * this.cam.zoom + w / 2;
@@ -96,6 +96,7 @@ export class GameRenderer {
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
       ctx.fill();
     }
+    this.drawCelestialBackdrop(ctx, sim, w, h);
     ctx.restore();
 
     // 3. Pixel Twinkling Starfield
@@ -125,6 +126,7 @@ export class GameRenderer {
     this.drawAnomalies(ctx, sim);
     this.drawCrates(ctx, sim);
     this.drawBeams(ctx, sim);
+    this.drawShockwaves(ctx, sim);
     this.drawParticles(ctx, sim);
     this.drawManualMarkers(ctx, sim);
 
@@ -146,6 +148,89 @@ export class GameRenderer {
 
     // 5. Mini Radar
     this.renderRadar(sim);
+  }
+
+  drawCelestialBackdrop(ctx, sim, w, h) {
+    const px = w * 0.74 - (this.cam.x - 1200) * 0.06;
+    const py = h * 0.34 - (this.cam.y - 800) * 0.06;
+    const tier = sim.sector.tier;
+
+    ctx.save();
+    ctx.translate(Math.round(px), Math.round(py));
+
+    if (tier === 1) {
+      // Soft Cyan Ice Moon
+      const g = ctx.createRadialGradient(-24, -20, 12, 0, 0, 92);
+      g.addColorStop(0, 'rgba(130, 210, 232, 0.28)');
+      g.addColorStop(0.65, 'rgba(42, 82, 124, 0.22)');
+      g.addColorStop(1, 'rgba(11, 16, 32, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, 92, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(107, 227, 212, 0.16)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 68, -Math.PI * 0.8, Math.PI * 0.15);
+      ctx.stroke();
+    } else if (tier === 2) {
+      // Ringed Amber Gas Giant
+      const g = ctx.createRadialGradient(-20, -18, 10, 0, 0, 86);
+      g.addColorStop(0, 'rgba(242, 184, 109, 0.30)');
+      g.addColorStop(0.7, 'rgba(118, 64, 96, 0.22)');
+      g.addColorStop(1, 'rgba(11, 16, 32, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, 86, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.rotate(-0.28);
+      ctx.strokeStyle = 'rgba(242, 196, 109, 0.24)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 138, 28, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      // Deep Void Accretion Black Hole
+      const halo = ctx.createRadialGradient(0, 0, 38, 0, 0, 128);
+      halo.addColorStop(0, 'rgba(199, 146, 255, 0.34)');
+      halo.addColorStop(0.5, 'rgba(84, 180, 172, 0.18)');
+      halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, 0, 128, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#070914';
+      ctx.beginPath();
+      ctx.arc(0, 0, 44, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.rotate(sim.time * 0.08);
+      ctx.strokeStyle = 'rgba(199, 146, 255, 0.36)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([12, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 56, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+
+  drawShockwaves(ctx, sim) {
+    for (const sw of sim.shockwaves) {
+      const alpha = Math.max(0, sw.life / sw.maxLife) * 0.7;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   drawSectorBoundary(ctx) {
@@ -435,8 +520,20 @@ export class GameRenderer {
   }
 
   drawShip(ctx, ship, time) {
-    const pixelScale = ship.role === 'boss' ? 2 : 2;
+    const pixelScale = ship.isRaidBoss ? 3 : 2;
     const sp = getSprite(ship.sprite, pixelScale, ship.paintId || null);
+
+    // Raid Boss dramatic crimson-gold aura
+    if (ship.isRaidBoss) {
+      const pulse = 0.35 + 0.25 * Math.sin(time * 4.5);
+      ctx.strokeStyle = `rgba(255, 107, 120, ${pulse})`;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 4]);
+      ctx.beginPath();
+      ctx.arc(ship.x, ship.y, ship.radius + 16, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
     // Player gentle highlight ring
     if (ship.isPlayer) {
@@ -495,6 +592,15 @@ export class GameRenderer {
     if (ship.cloakTimer > 0) ctx.globalAlpha = 0.38;
     ctx.translate(Math.round(ship.x), Math.round(ship.y));
     ctx.rotate(ship.angle);
+
+    // Subtle pixel thruster glow behind moving ships
+    const speedMag = Math.hypot(ship.vx || 0, ship.vy || 0);
+    if (speedMag > 16 || ship.isRemotePlayer) {
+      const flicker = 4 + Math.sin(time * 28 + (ship.x || 0)) * 2.5;
+      ctx.fillStyle = ship.faction === 'pirate' ? 'rgba(255, 107, 120, 0.55)' : 'rgba(107, 227, 212, 0.45)';
+      ctx.fillRect(Math.round(-sp.width / 2 - flicker), -3, Math.round(flicker), 6);
+    }
+
     ctx.drawImage(sp, Math.round(-sp.width / 2), Math.round(-sp.height / 2));
     ctx.restore();
 

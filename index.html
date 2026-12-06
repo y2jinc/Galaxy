@@ -17,9 +17,10 @@
       <span id="hud-comm-badge" class="badge badge-gold">🛰 정거장 Lv.0</span>
     </div>
     <div class="hud-top-right">
+      <button id="btn-raid" class="icon-btn raid-btn hidden" title="섹터 협동 보스 레이드 호출/집결">🔥 레이드</button>
       <button id="btn-zoom-out" class="icon-btn" title="축소">−</button>
       <button id="btn-zoom-in" class="icon-btn" title="확대">+</button>
-      <button id="btn-audio" class="icon-btn" title="사운드 켜기/끄기">🔇 소리</button>
+      <button id="btn-audio" class="icon-btn" title="사운드 모드 전환 (음소거/BGM+소리/효과음)">🔇 음소거</button>
       <button id="btn-open-dock" class="icon-btn accent-btn" title="정거장 도크 / 워프">🛰 정거장</button>
     </div>
   </header>
@@ -74,8 +75,33 @@
     </div>
 
     <div class="hud-panel log-panel">
-      <div class="panel-title">통신 로그</div>
+      <div class="panel-title">통신 &amp; 섹터 채팅</div>
       <div id="comms-log" class="comms-list"></div>
+      <div class="emote-row" id="emote-row">
+        <button class="emote-btn" data-emote="👍" title="좋아요">👍</button>
+        <button class="emote-btn" data-emote="❤️" title="고마워요">❤️</button>
+        <button class="emote-btn" data-emote="⚔️" title="같이 싸워요">⚔️</button>
+        <button class="emote-btn" data-emote="💎" title="희귀 광맥">💎</button>
+        <button class="emote-btn" data-emote="🚀" title="출발!">🚀</button>
+      </div>
+      <form id="chat-form" class="chat-form">
+        <input id="chat-input" type="text" maxlength="60" placeholder="섹터 채팅 입력..." autocomplete="off" />
+        <button type="submit" class="chat-send">전송</button>
+      </form>
+    </div>
+  </aside>
+
+  <!-- Co-op Raid Boss Top Health Bar -->
+  <aside id="raid-hud" class="raid-hud hidden" title="클릭하면 레이드 보스를 집중 공격합니다">
+    <div class="raid-top">
+      <span id="raid-name" class="raid-name">🔥 협동 레이드 보스</span>
+      <span id="raid-hp-text" class="raid-hp-text">900 / 900</span>
+    </div>
+    <div class="raid-bar-track">
+      <div id="raid-hp-fill" class="raid-hp-fill"></div>
+    </div>
+    <div class="raid-bar-track raid-shd-track">
+      <div id="raid-shd-fill" class="raid-shd-fill"></div>
     </div>
   </aside>
 

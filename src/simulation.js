@@ -122,14 +122,21 @@ export class GameSimulation {
     this.projectiles = [];
     this.beams = [];
     this.particles = [];
+    this.shockwaves = [];
     this.floatingTexts = [];
     this.beacons = [];
     this.anomalies = [];
     this.drones = [];
     this.remotePeers = new Map();
     this.mpConnected = false;
+    this.mpClientId = null;
     this.onlinePlayersCount = 1;
     this.onBeaconSent = null;
+    this.onChatSent = null;
+    this.onEmoteSent = null;
+    this.onRaidSummon = null;
+    this.onBossHit = null;
+    this.activeRaidInfo = null;
     this.marketTrends = {};
     this.activeEncounter = null;
     this.encounterResult = null;
@@ -457,6 +464,235 @@ export class GameSimulation {
     this.addLog('멀티', `👤 ${msg.callsign}님이 [${label}] 신호탄을 발사했습니다!`, msg.kind === 'distress' ? 'warn' : 'info');
     this.showToast(`👤 ${msg.callsign}: ${label} 발신!`);
     audio.playBeacon(msg.kind === 'distress');
+  }
+
+  // --- Real-Time Chat & Emotes ---
+
+  sendChat(text) {
+    const clean = String(text || '').trim().slice(0, 80);
+    if (!clean) return false;
+    if (this.mpConnected && this.onChatSent) {
+      this.onChatSent(clean);
+    } else {
+      this.addLog('채팅', `${this.profile.callsign}: ${clean}`, 'info');
+      if (this.player && !this.docked) {
+        this.addFloatingText(this.player.x, this.player.y - 30, clean.slice(0, 18), '#e2e8f5');
+      }
+      audio.playEmote();
+    }
+    return true;
+  }
+
+  receiveRemoteChat(msg) {
+    const isMe = msg.fromId === this.mpClientId;
+    this.addLog('채팅', `${isMe ? '' : '👤 '}${msg.callsign}: ${msg.text}`, 'info');
+    if (isMe && this.player && !this.docked) {
+      this.addFloatingText(this.player.x, this.player.y - 30, msg.text.slice(0, 18), '#6be3d4');
+    } else {
+      const peer = this.remotePeers.get(msg.fromId);
+      if (peer) {
+        this.addFloatingText(peer.x, peer.y - 30, msg.text.slice(0, 18), '#b3fff4');
+      }
+    }
+    audio.playEmote();
+  }
+
+  sendEmote(emoji) {
+    if (this.player && !this.docked) {
+      this.setBubble(this.player, emoji, 2.5);
+    }
+    audio.playEmote();
+    if (this.mpConnected && this.onEmoteSent) {
+      this.onEmoteSent(emoji);
+    } else {
+      this.addLog('이모티콘', `${this.profile.callsign}: ${emoji}`, 'info');
+    }
+  }
+
+  receiveRemoteEmote(msg) {
+    const isMe = msg.fromId === this.mpClientId;
+    if (!isMe) {
+      const peer = this.remotePeers.get(msg.fromId);
+      if (peer) {
+        peer.bubble = { text: msg.emoji, life: 2.5, maxLife: 2.5 };
+      }
+      this.addLog('이모티콘', `👤 ${msg.callsign}: ${msg.emoji}`, 'info');
+      audio.playEmote();
+    }
+  }
+
+  // --- Shared Co-op Sector Raid Boss ---
+
+  summonCoopRaid() {
+    if (this.docked) {
+      this.showToast('출항 후 우주에서 협동 레이드 보스를 호출할 수 있습니다!');
+      return false;
+    }
+    if (this.activeRaidInfo) {
+      this.focusRaidBoss();
+      return true;
+    }
+    if (this.mpConnected && this.onRaidSummon) {
+      this.onRaidSummon();
+      return true;
+    }
+    // Solo / offline fallback Raid Boss
+    const tier = this.sector.tier;
+    const names = {
+      1: '철갑 해적모선 "바실리스크"',
+      2: '성운 약탈전함 "레비아탄"',
+      3: '공허 지배자 "크라켄 프라임"',
+    };
+    const localBoss = {
+      id: `local_raid_${uid()}`,
+      sectorId: this.sector.id,
+      name: names[tier] || names[1],
+      x: 1560,
+      y: 800,
+      angle: Math.PI,
+      hp: 650 * tier,
+      maxHp: 650 * tier,
+      shield: 260 * tier,
+      maxShield: 260 * tier,
+      rewardCredits: 240 * tier,
+      loot: tier === 3 ? 'relic' : tier === 2 ? 'quantum' : 'ai_core',
+      participants: 1,
+      isLocalOnly: true,
+    };
+    this.onServerRaidSpawn(localBoss);
+    return true;
+  }
+
+  focusRaidBoss() {
+    if (this.docked) return;
+    const boss = this.ships.find((s) => s.isRaidBoss);
+    if (boss) {
+      this.manualTarget = { type: 'ship', id: boss.id };
+      this.manualWaypoint = null;
+      this.showToast(`🔥 레이드 보스 [${boss.callsign}] 집중 교전!`);
+      audio.playChime(580, 0.1, 0.04);
+    }
+  }
+
+  onServerRaidSpawn(bossData) {
+    if (!bossData || bossData.sectorId !== this.sector.id) return;
+    this.syncServerRaidBoss(bossData);
+    this.addShockwave(bossData.x, bossData.y, 140, '#ff6b78');
+    this.addLog('협동 레이드', `🔥 [레이드 보스 출현] ${bossData.name}! 모든 유저·AI 함선 집결!`, 'warn');
+    this.showToast(`🔥 협동 보스 레이드 시작: ${bossData.name}`, 4.5);
+    audio.playBossHorn();
+    // Rally nearby AI Mercenaries toward the Raid Boss!
+    for (const s of this.ships) {
+      if (s.faction === 'ally' && (s.role === 'merc' || s.role === 'medic')) {
+        s.assistTarget = { x: bossData.x, y: bossData.y, timer: 25 };
+        this.setBubble(s, '⚔', 2.2);
+      }
+    }
+  }
+
+  syncServerRaidBoss(bossData) {
+    if (!bossData) {
+      // Remove server-synced boss if ended (keep local-only boss if solo)
+      if (this.activeRaidInfo && !this.activeRaidInfo.isLocalOnly) {
+        this.ships = this.ships.filter((s) => !s.isRaidBoss);
+        this.activeRaidInfo = null;
+      }
+      return;
+    }
+
+    this.activeRaidInfo = bossData;
+    let entity = this.ships.find((s) => s.isRaidBoss && s.raidBossId === bossData.id);
+    if (!entity) {
+      this.ships = this.ships.filter((s) => !s.isRaidBoss);
+      entity = {
+        id: uid(),
+        isPlayer: false,
+        isRaidBoss: true,
+        isLocalRaidOnly: Boolean(bossData.isLocalOnly),
+        raidBossId: bossData.id,
+        faction: 'pirate',
+        role: 'boss',
+        tag: '[레이드]',
+        callsign: `🔥 ${bossData.name}`,
+        sprite: 'boss',
+        x: bossData.x,
+        y: bossData.y,
+        targetX: bossData.x,
+        targetY: bossData.y,
+        vx: 0,
+        vy: 0,
+        angle: bossData.angle || Math.PI,
+        radius: 32,
+        hp: bossData.hp,
+        maxHp: bossData.maxHp,
+        shield: bossData.shield,
+        maxShield: bossData.maxShield,
+        shieldRegen: 6,
+        shieldDelay: 0,
+        speed: 55,
+        damage: 16 * this.sector.pirateScale,
+        range: 340,
+        fireCooldown: 0.72,
+        weaponCooldown: 0.8,
+        laserColor: '#ff5c7c',
+        bounty: bossData.rewardCredits,
+        rewardLoot: bossData.loot,
+        waypoint: { x: 1520, y: 800 },
+        damagedByPlayer: false,
+        bubble: null,
+        hitFlash: 0,
+        shieldPulse: 0,
+        trailTimer: 0,
+      };
+      this.ships.push(entity);
+    } else if (!bossData.isLocalOnly) {
+      entity.targetX = bossData.x;
+      entity.targetY = bossData.y;
+      entity.hp = bossData.hp;
+      entity.maxHp = bossData.maxHp;
+      entity.shield = bossData.shield;
+      entity.maxShield = bossData.maxShield;
+    }
+  }
+
+  onServerRaidDefeated(msg) {
+    const boss = this.ships.find((s) => s.isRaidBoss && s.raidBossId === msg.bossId);
+    if (boss) {
+      this.spawnBurst(boss.x, boss.y, '#ffd166', 36);
+      this.addShockwave(boss.x, boss.y, 190, '#ffd166');
+      this.ships = this.ships.filter((s) => s.id !== boss.id);
+    }
+    this.activeRaidInfo = null;
+    audio.playExplosion(true);
+    audio.playRaidVictory();
+
+    const participated =
+      !msg.contributorIds ||
+      msg.contributorIds.length === 0 ||
+      msg.contributorIds.includes(this.mpClientId);
+
+    if (participated) {
+      this.profile.credits += msg.rewardCredits;
+      this.addCargoItems([msg.loot || 'ai_core']);
+      this.addReputation('bounty', 35);
+      this.addReputation('pioneer', 20);
+      this.grantWingmenExp(55);
+      this.addCommunityProgress(80, '협동 레이드 보스 격파');
+      const lootName = LOOT_ITEMS[msg.loot]?.name || '희귀 유물';
+      this.addLog(
+        '레이드 승리',
+        `🏆 ${msg.bossName} 격파 (막타: ${msg.killer})! 보상 +${msg.rewardCredits} CR & [${lootName}] 획득!`,
+        'good'
+      );
+      this.showToast(`🏆 협동 레이드 승리! +${msg.rewardCredits} CR & ${lootName}`, 5.0);
+      this.saveProfile();
+    } else {
+      this.addLog('레이드', `${msg.bossName}이(가) ${msg.killer}님 일행에게 격파되었습니다.`, 'info');
+    }
+  }
+
+  addShockwave(x, y, maxR = 70, color = '#6be3d4') {
+    this.shockwaves.push({ x, y, r: 8, maxR, color, life: 0.55, maxLife: 0.55 });
   }
 
   getFactionLevel(factionId) {
@@ -1580,11 +1816,13 @@ export class GameSimulation {
       this.setBubble(this.player, '🛡', 1.6);
       this.addFloatingText(this.player.x, this.player.y - 20, `실드 +${gain}`, '#6be3d4');
       this.spawnBurst(this.player.x, this.player.y, '#6be3d4', 14);
+      this.addShockwave(this.player.x, this.player.y, 78, '#6be3d4');
     } else if (util.skillId === 'overclock') {
       this.player.overclockTimer = 8.0;
       this.setBubble(this.player, '⚡', 1.6);
       this.addFloatingText(this.player.x, this.player.y - 20, '채굴 오버클럭!', '#f2c46d');
       this.spawnBurst(this.player.x, this.player.y, '#f2c46d', 14);
+      this.addShockwave(this.player.x, this.player.y, 72, '#f2c46d');
     } else if (util.skillId === 'repair_pulse') {
       const healHp = Math.round(this.player.maxHp * 0.35);
       const healShd = Math.round(this.player.maxShield * 0.45);
@@ -1593,6 +1831,7 @@ export class GameSimulation {
       this.setBubble(this.player, '💚', 1.6);
       this.addFloatingText(this.player.x, this.player.y - 22, `광역 수리 +${healHp}`, '#7ce38b');
       this.spawnBurst(this.player.x, this.player.y, '#7ce38b', 18);
+      this.addShockwave(this.player.x, this.player.y, 160, '#7ce38b');
 
       let healedCount = 0;
       for (const s of this.ships) {
@@ -1644,6 +1883,7 @@ export class GameSimulation {
       this.setBubble(this.player, '👻', 1.8);
       this.addFloatingText(this.player.x, this.player.y - 22, '스텔스 은신 가동!', '#c792ff');
       this.spawnBurst(this.player.x, this.player.y, '#c792ff', 14);
+      this.addShockwave(this.player.x, this.player.y, 92, '#c792ff');
     }
 
     if (this.profile.tutorialStep === 5) {
@@ -2164,7 +2404,7 @@ export class GameSimulation {
       this.fireWeapon(p, combatTarget, stats.damage, stats.weapon.color, stats.weapon.projSpeed, stats.weapon.isRailgun);
       p.weaponCooldown = stats.weapon.cooldown * (p.overclockTimer > 0 ? 0.8 : 1.0);
       combatTarget.damagedByPlayer = true;
-      audio.playLaser(true);
+      audio.playLaser(true, Boolean(stats.weapon.isRailgun));
     }
 
     // Combat Drones (when Drone Bay weapon is equipped)
@@ -2763,6 +3003,22 @@ export class GameSimulation {
   }
 
   updatePirateAI(s, dt) {
+    // Server-synced Raid Boss glides smoothly along authoritative path & fires back
+    if (s.isRaidBoss && !s.isLocalRaidOnly && typeof s.targetX === 'number') {
+      s.x += (s.targetX - s.x) * Math.min(1, dt * 6);
+      s.y += (s.targetY - s.y) * Math.min(1, dt * 6);
+      if (s.weaponCooldown <= 0) {
+        const tgt = !this.docked && this.player && this.player.cloakTimer <= 0 && dist(s, this.player) < s.range
+          ? this.player
+          : this.findNearestShip(s, 'ally', s.range);
+        if (tgt) {
+          this.fireWeapon(s, tgt, s.damage, s.laserColor, 390);
+          s.weaponCooldown = s.fireCooldown;
+        }
+      }
+      return;
+    }
+
     // Pick nearest valid target (player if undocked & away from station safe zone, or ally ships)
     let bestTarget = null;
     let bestDist = 520;
@@ -2954,6 +3210,16 @@ export class GameSimulation {
     target.shieldDelay = 3.2;
     target.hitFlash = 0.14;
 
+    // Server-authoritative Co-op Raid Boss hit forwarding
+    if (target.isRaidBoss && !target.isLocalRaidOnly && this.mpConnected && this.onBossHit) {
+      target.shieldPulse = 0.35;
+      this.spawnBurst(target.x, target.y, '#ffd166', 4);
+      if (ownerId === 'player' || this.ships.some((x) => x.isWingman && x.id === ownerId)) {
+        this.onBossHit(target.raidBossId, amount);
+      }
+      return;
+    }
+
     if (target.shield > 0) {
       const absorbed = Math.min(target.shield, amount);
       target.shield -= absorbed;
@@ -2963,6 +3229,22 @@ export class GameSimulation {
 
     if (amount > 0) {
       target.hp -= amount;
+    }
+
+    if (target.isRaidBoss && target.isLocalRaidOnly && this.activeRaidInfo) {
+      this.activeRaidInfo.hp = Math.max(0, Math.ceil(target.hp));
+      this.activeRaidInfo.shield = Math.max(0, Math.ceil(target.shield));
+      if (target.hp <= 0) {
+        this.onServerRaidDefeated({
+          bossId: target.raidBossId,
+          bossName: this.activeRaidInfo.name,
+          killer: this.profile.callsign,
+          rewardCredits: this.activeRaidInfo.rewardCredits,
+          loot: this.activeRaidInfo.loot,
+          contributorIds: [],
+        });
+        return;
+      }
     }
 
     if (ownerId === 'player' && target.faction === 'pirate') {
@@ -2985,6 +3267,8 @@ export class GameSimulation {
       }
 
       this.spawnBurst(s.x, s.y, s.faction === 'pirate' ? '#ff9a62' : '#7cc4ff', s.role === 'boss' ? 28 : 14);
+      this.addShockwave(s.x, s.y, s.role === 'boss' ? 120 : 48, s.faction === 'pirate' ? '#ff8c7a' : '#7cc4ff');
+      audio.playExplosion(s.role === 'boss');
 
       if (s.faction === 'pirate') {
         const lootCount = s.role === 'boss' ? 3 : 1;
@@ -3078,6 +3362,13 @@ export class GameSimulation {
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
       return pt.life > 0;
+    });
+
+    this.shockwaves = this.shockwaves.filter((sw) => {
+      sw.life -= dt;
+      const p = 1 - sw.life / sw.maxLife;
+      sw.r = 8 + (sw.maxR - 8) * p;
+      return sw.life > 0;
     });
 
     this.floatingTexts = this.floatingTexts.filter((ft) => {

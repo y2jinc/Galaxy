@@ -107,6 +107,127 @@ html, body {
   color: var(--cyan);
 }
 
+.raid-btn {
+  border-color: rgba(232, 106, 115, 0.8);
+  color: #ffb3b9;
+}
+
+.raid-btn:hover {
+  border-color: var(--coral);
+  background: rgba(232, 106, 115, 0.22);
+}
+
+/* Raid Boss Top Bar */
+.raid-hud {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(440px, calc(100vw - 560px));
+  min-width: 290px;
+  background: rgba(24, 15, 32, 0.92);
+  border: 2px solid var(--coral);
+  padding: 8px 12px;
+  z-index: 13;
+  cursor: pointer;
+  backdrop-filter: blur(5px);
+}
+
+.raid-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.raid-name {
+  color: #ffb3ba;
+}
+
+.raid-hp-text {
+  color: var(--gold);
+  font-family: ui-monospace, monospace;
+}
+
+.raid-bar-track {
+  height: 9px;
+  background: #100918;
+  border: 1px solid #592b3a;
+  overflow: hidden;
+}
+
+.raid-shd-track {
+  height: 4px;
+  margin-top: 3px;
+  border-color: #294669;
+}
+
+.raid-hp-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #e86a73, #ff9a62);
+  transition: width 0.15s linear;
+}
+
+.raid-shd-fill {
+  height: 100%;
+  width: 100%;
+  background: var(--cyan);
+  transition: width 0.15s linear;
+}
+
+/* Quick Emotes & Sector Chat */
+.emote-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 3px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(44, 62, 105, 0.65);
+}
+
+.emote-btn {
+  flex: 1;
+  background: #101930;
+  border: 1px solid var(--border);
+  padding: 3px 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.emote-btn:hover {
+  border-color: var(--cyan);
+  background: #1b2b52;
+}
+
+.chat-form {
+  display: flex;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.chat-form input {
+  flex: 1;
+  min-width: 0;
+  background: #0c1326;
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 4px 6px;
+  font-size: 11px;
+  user-select: text;
+}
+
+.chat-send {
+  background: #162344;
+  border: 1px solid var(--border-hi);
+  color: var(--cyan);
+  padding: 4px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
 /* Panels */
 .hud-panel {
   background: var(--panel-bg);

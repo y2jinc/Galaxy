@@ -11,6 +11,10 @@ const renderer = new GameRenderer(canvas, radarCanvas);
 const ui = new GameUI(sim, renderer);
 const mp = new MultiplayerClient(sim);
 sim.onBeaconSent = (kind, x, y) => mp.sendBeacon(kind, x, y);
+sim.onChatSent = (text) => mp.sendChat(text);
+sim.onEmoteSent = (emoji) => mp.sendEmote(emoji);
+sim.onRaidSummon = () => mp.sendSummonRaid();
+sim.onBossHit = (bossId, damage) => mp.sendBossHit(bossId, damage);
 mp.start();
 
 renderer.resize();

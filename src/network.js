@@ -1,4 +1,4 @@
-// Lightweight auto-reconnecting WebSocket multiplayer client
+// Auto-reconnecting WebSocket client for peers, chat, emotes, and Co-op Raid Boss
 
 export class MultiplayerClient {
   constructor(sim) {
@@ -35,7 +35,7 @@ export class MultiplayerClient {
           const msg = JSON.parse(ev.data);
           this.handleMessage(msg);
         } catch {
-          // Ignore invalid JSON
+          // Ignore malformed JSON
         }
       });
 
@@ -70,54 +70,78 @@ export class MultiplayerClient {
   handleMessage(msg) {
     if (msg.type === 'welcome') {
       this.clientId = msg.id;
+      this.sim.mpClientId = msg.id;
       this.onlineCount = msg.onlineCount || 1;
       this.sim.onlinePlayersCount = this.onlineCount;
     } else if (msg.type === 'peers') {
       this.onlineCount = msg.onlineCount || 1;
       this.sim.onlinePlayersCount = this.onlineCount;
       this.sim.syncRemotePeers(msg.peers || []);
+      this.sim.syncServerRaidBoss(msg.raidBoss || null);
     } else if (msg.type === 'beacon') {
       this.sim.receiveRemoteBeacon(msg);
+    } else if (msg.type === 'chat') {
+      this.sim.receiveRemoteChat(msg);
+    } else if (msg.type === 'emote') {
+      this.sim.receiveRemoteEmote(msg);
+    } else if (msg.type === 'raid_spawn') {
+      this.sim.onServerRaidSpawn(msg.boss);
+    } else if (msg.type === 'raid_defeated') {
+      this.sim.onServerRaidDefeated(msg);
+    }
+  }
+
+  sendRaw(obj) {
+    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      this.ws.send(JSON.stringify(obj));
+      return true;
+    } catch {
+      return false;
     }
   }
 
   sendState() {
-    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     const p = this.sim.player;
     if (!p) return;
-    try {
-      this.ws.send(
-        JSON.stringify({
-          type: 'state',
-          sectorId: this.sim.sector.id,
-          docked: this.sim.docked,
-          callsign: this.sim.profile.callsign,
-          sprite: p.sprite,
-          paintId: this.sim.profile.paintId || 'cyan',
-          trailId: this.sim.profile.trailId || 'mint',
-          x: Math.round(p.x),
-          y: Math.round(p.y),
-          angle: Number(p.angle.toFixed(3)),
-          hp: Math.ceil(p.hp),
-          maxHp: p.maxHp,
-          shield: Math.floor(p.shield),
-          maxShield: p.maxShield,
-          warpActive: p.warpActive,
-          cloakTimer: p.cloakTimer || 0,
-          bubble: p.bubble ? p.bubble.text : null,
-        })
-      );
-    } catch {
-      // Ignore send errors
-    }
+    this.sendRaw({
+      type: 'state',
+      sectorId: this.sim.sector.id,
+      docked: this.sim.docked,
+      callsign: this.sim.profile.callsign,
+      sprite: p.sprite,
+      paintId: this.sim.profile.paintId || 'cyan',
+      trailId: this.sim.profile.trailId || 'mint',
+      x: Math.round(p.x),
+      y: Math.round(p.y),
+      angle: Number(p.angle.toFixed(3)),
+      hp: Math.ceil(p.hp),
+      maxHp: p.maxHp,
+      shield: Math.floor(p.shield),
+      maxShield: p.maxShield,
+      warpActive: p.warpActive,
+      cloakTimer: p.cloakTimer || 0,
+      bubble: p.bubble ? p.bubble.text : null,
+    });
   }
 
   sendBeacon(kind, x, y) {
-    if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    try {
-      this.ws.send(JSON.stringify({ type: 'beacon', kind, x: Math.round(x), y: Math.round(y) }));
-    } catch {
-      // Ignore
-    }
+    this.sendRaw({ type: 'beacon', kind, x: Math.round(x), y: Math.round(y) });
+  }
+
+  sendChat(text) {
+    return this.sendRaw({ type: 'chat', text });
+  }
+
+  sendEmote(emoji) {
+    return this.sendRaw({ type: 'emote', emoji });
+  }
+
+  sendSummonRaid() {
+    return this.sendRaw({ type: 'raid_summon' });
+  }
+
+  sendBossHit(bossId, damage) {
+    return this.sendRaw({ type: 'boss_hit', bossId, damage: Math.round(damage) });
   }
 }
