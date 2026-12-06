@@ -6,6 +6,8 @@ import {
   PRESETS,
   COMMUNITY_LEVELS,
   FACTIONS,
+  WINGMEN_ROSTER,
+  WINGMAN_EXP_TABLE,
   TUTORIAL_STEPS,
 } from './data.js';
 import { audio } from './audio.js';
@@ -42,6 +44,7 @@ export class GameUI {
       barCargo: document.getElementById('bar-cargo'),
       valCargo: document.getElementById('val-cargo'),
       status: document.getElementById('hud-status'),
+      hudSquad: document.getElementById('hud-squad'),
       missionTracker: document.getElementById('mission-tracker'),
 
       rightCol: document.getElementById('hud-right-col'),
@@ -77,6 +80,7 @@ export class GameUI {
       inputCallsign: document.getElementById('input-callsign'),
       tabContracts: document.getElementById('tab-contracts'),
       tabHangar: document.getElementById('tab-hangar'),
+      tabLounge: document.getElementById('tab-lounge'),
       tabCommunity: document.getElementById('tab-community'),
 
       encounterModal: document.getElementById('encounter-modal'),
@@ -137,6 +141,7 @@ export class GameUI {
         const unlocks = this.sim.getUnlocks();
         const tab = btn.dataset.tab;
         if (tab === 'contracts' && this.sim.profile.tutorialStep === 0) return;
+        if (tab === 'lounge' && this.sim.profile.tutorialStep === 0) return;
         if (tab === 'hangar' && !unlocks.hangar) return;
         if (tab === 'community' && !unlocks.community) return;
         this.switchStationTab(tab);
@@ -399,7 +404,22 @@ export class GameUI {
       this.el.valShd.textContent = `${Math.floor(p.shield)}/${p.maxShield}`;
       this.el.barCargo.style.width = `${cargoPct}%`;
       this.el.valCargo.textContent = `${cargoLen}/${stats.cargoCap}`;
-      this.el.status.textContent = p.statusText;
+      this.el.status.textContent =
+        p.cloakTimer > 0 ? `👻 스텔스 은신 중 (${p.cloakTimer.toFixed(1)}s)` : p.statusText;
+    }
+
+    // Active Wingmen chips inside Ship Card
+    if (sim.profile.activeWingmen.length > 0) {
+      this.el.hudSquad.classList.remove('hidden');
+      this.el.hudSquad.innerHTML = sim.profile.activeWingmen
+        .map((id) => {
+          const def = WINGMEN_ROSTER[id];
+          const rec = sim.getWingmanRecord(id);
+          return def && rec ? `<span class="squad-chip">★ ${def.name} Lv.${rec.level}</span>` : '';
+        })
+        .join('');
+    } else {
+      this.el.hudSquad.classList.add('hidden');
     }
 
     // Active contracts & anomaly quick-go panel
@@ -536,6 +556,13 @@ export class GameUI {
       step === 4 && !sim.hasBoughtAnyUpgrade() && this.activeTab !== 'hangar'
     );
 
+    const loungeLocked = step === 0;
+    const activeW = sim.profile.activeWingmen.length;
+    this.el.tabLounge.classList.toggle('locked', loungeLocked);
+    this.el.tabLounge.textContent = loungeLocked
+      ? '🔒 4. 선술집 (동료)'
+      : `4. 선술집${activeW > 0 ? ` (${activeW}/2)` : ' (동료)'}`;
+
     const launchTabBtn = document.querySelector('.tab-btn[data-tab="launch"]');
     if (launchTabBtn) {
       launchTabBtn.classList.toggle(
@@ -545,7 +572,7 @@ export class GameUI {
     }
 
     this.el.tabCommunity.classList.toggle('locked', !unlocks.community);
-    this.el.tabCommunity.textContent = unlocks.community ? '4. 평판 & 정거장' : '🔒 4. 평판 & 정거장';
+    this.el.tabCommunity.textContent = unlocks.community ? '5. 평판 & 정거장' : '🔒 5. 평판 & 정거장';
 
     if (tutInfo) {
       this.el.stationTutorial.innerHTML = this.buildTutorialCardHTML(tutInfo);
@@ -561,6 +588,8 @@ export class GameUI {
       this.renderContractsTab();
     } else if (this.activeTab === 'hangar') {
       this.renderHangarTab();
+    } else if (this.activeTab === 'lounge') {
+      this.renderLoungeTab();
     } else {
       this.renderCommunityTab();
     }
@@ -881,6 +910,70 @@ export class GameUI {
     document.querySelectorAll('.btn-mod').forEach((btn) => {
       btn.addEventListener('click', () => {
         sim.buyOrEquipModule(btn.dataset.slot, btn.dataset.mod);
+        this.renderStation();
+      });
+    });
+  }
+
+  renderLoungeTab() {
+    const sim = this.sim;
+    const activeIds = sim.profile.activeWingmen;
+
+    const cards = Object.values(WINGMEN_ROSTER)
+      .map((w) => {
+        const rec = sim.getWingmanRecord(w.id);
+        const deployed = activeIds.includes(w.id);
+        const canBuy = sim.profile.credits >= w.price;
+        const lv = rec ? rec.level : 1;
+        const nextExp = WINGMAN_EXP_TABLE[lv] || WINGMAN_EXP_TABLE[WINGMAN_EXP_TABLE.length - 1];
+        const expText = rec
+          ? lv >= WINGMAN_EXP_TABLE.length
+            ? `Lv.${lv} (MAX)`
+            : `Lv.${lv} · EXP ${rec.exp}/${nextExp}`
+          : '미영입';
+
+        return `
+          <div class="shop-card ${deployed ? 'equipped' : ''}">
+            <div>
+              <div class="contract-head">
+                <span class="shop-title">★ ${w.name}</span>
+                <span class="shop-role" style="color:${w.color};">${w.roleLabel}</span>
+              </div>
+              <div class="shop-stats" style="margin:4px 0;">${w.title} · ${expText}</div>
+              <div class="shop-desc">${w.desc}</div>
+              <div class="pilot-quote">"${w.lines[0]}"</div>
+            </div>
+            ${
+              rec
+                ? `<button class="secondary-btn btn-deploy-wingman" data-id="${w.id}">
+                     ${deployed ? '✔ 편대 동행 중 (해제)' : activeIds.length >= 2 ? '편대 만원 (2/2)' : '🚀 편대에 합류시키기'}
+                   </button>`
+                : `<button class="secondary-btn btn-hire-wingman" data-id="${w.id}" ${!canBuy ? 'disabled' : ''}>
+                     🤝 영입하기 (${w.price} CR)
+                   </button>`
+            }
+          </div>`;
+      })
+      .join('');
+
+    this.el.stationBody.innerHTML = `
+      <div class="section-heading">🍻 정거장 선술집 — AI 동료 파일럿 영입 &amp; 편대 편성 (${activeIds.length} / 2 동행 중)</div>
+      <div class="sector-desc" style="margin-bottom:12px;">
+        최대 2명의 동료 파일럿과 함께 출항할 수 있습니다. 함께 채굴·전투·의뢰를 수행하면 동료가 레벨업(Lv.1 → Lv.5)하며 영구적으로 강해집니다!
+      </div>
+      <div class="shop-grid">${cards}</div>
+    `;
+
+    document.querySelectorAll('.btn-hire-wingman').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sim.hireWingman(btn.dataset.id);
+        this.renderStation();
+      });
+    });
+
+    document.querySelectorAll('.btn-deploy-wingman').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sim.toggleDeployWingman(btn.dataset.id);
         this.renderStation();
       });
     });

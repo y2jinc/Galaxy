@@ -133,6 +133,7 @@ export class GameRenderer {
     }
     if (!sim.docked && sim.player) {
       this.drawShip(ctx, sim.player, sim.time);
+      this.drawDrones(ctx, sim);
     }
 
     this.drawProjectiles(ctx, sim);
@@ -436,10 +437,26 @@ export class GameRenderer {
 
     // Player gentle highlight ring
     if (ship.isPlayer) {
-      ctx.strokeStyle = ship.warpActive ? 'rgba(107, 227, 212, 0.7)' : 'rgba(107, 227, 212, 0.25)';
-      ctx.lineWidth = ship.warpActive ? 2 : 1;
+      ctx.strokeStyle =
+        ship.cloakTimer > 0
+          ? 'rgba(199, 146, 255, 0.7)'
+          : ship.warpActive
+          ? 'rgba(107, 227, 212, 0.7)'
+          : 'rgba(107, 227, 212, 0.25)';
+      ctx.lineWidth = ship.warpActive || ship.cloakTimer > 0 ? 2 : 1;
+      if (ship.cloakTimer > 0) ctx.setLineDash([4, 3]);
       ctx.beginPath();
       ctx.arc(ship.x, ship.y, ship.radius + (ship.warpActive ? 10 : 6), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Wingman squad soft gold ring
+    if (ship.isWingman) {
+      ctx.strokeStyle = 'rgba(242, 196, 109, 0.35)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(ship.x, ship.y, ship.radius + 5, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -466,6 +483,7 @@ export class GameRenderer {
     }
 
     ctx.save();
+    if (ship.cloakTimer > 0) ctx.globalAlpha = 0.38;
     ctx.translate(Math.round(ship.x), Math.round(ship.y));
     ctx.rotate(ship.angle);
     ctx.drawImage(sp, Math.round(-sp.width / 2), Math.round(-sp.height / 2));
@@ -500,10 +518,12 @@ export class GameRenderer {
     }
 
     // Callsign label
-    ctx.font = ship.isPlayer ? 'bold 11px monospace' : '10px monospace';
+    ctx.font = ship.isPlayer || ship.isWingman ? 'bold 11px monospace' : '10px monospace';
     ctx.textAlign = 'center';
     ctx.fillStyle = ship.isPlayer
       ? '#6be3d4'
+      : ship.isWingman
+      ? '#ffd978'
       : ship.faction === 'pirate'
       ? '#f08a92'
       : 'rgba(205, 220, 245, 0.76)';
@@ -521,6 +541,20 @@ export class GameRenderer {
       ctx.font = '12px sans-serif';
       ctx.fillStyle = '#ffffff';
       ctx.fillText(ship.bubble.text, Math.round(ship.x), y + 1);
+    }
+  }
+
+  drawDrones(ctx, sim) {
+    if (!sim.drones || sim.drones.length === 0) return;
+    for (const dr of sim.drones) {
+      const x = Math.round(dr.x);
+      const y = Math.round(dr.y);
+      ctx.fillStyle = 'rgba(107, 227, 212, 0.28)';
+      ctx.fillRect(x - 4, y - 4, 8, 8);
+      ctx.fillStyle = '#6be3d4';
+      ctx.fillRect(x - 2, y - 2, 4, 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x - 1, y - 1, 2, 2);
     }
   }
 

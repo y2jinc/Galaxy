@@ -210,6 +210,31 @@ html, body {
   color: #c5d6f7;
 }
 
+.squad-strip {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(44, 62, 105, 0.55);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.squad-chip {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  background: rgba(242, 196, 109, 0.12);
+  border: 1px solid rgba(242, 196, 109, 0.5);
+  color: #ffe29e;
+  font-weight: 700;
+}
+
+.pilot-quote {
+  font-size: 11px;
+  font-style: italic;
+  color: #a9d9d2;
+  margin-top: 4px;
+}
+
 /* Right Column: Radar + Comms */
 .hud-right-col {
   position: fixed;
@@ -255,7 +280,7 @@ html, body {
 /* Mission & Anomaly Tracker (Below Ship Card) */
 .mission-tracker {
   position: fixed;
-  top: 222px;
+  top: 256px;
   left: 12px;
   width: 266px;
   z-index: 10;

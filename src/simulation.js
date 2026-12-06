@@ -12,6 +12,8 @@ import {
   FACTIONS,
   BOUNTY_TARGETS,
   ENCOUNTER_TEMPLATES,
+  WINGMEN_ROSTER,
+  WINGMAN_EXP_TABLE,
   TUTORIAL_STEPS,
   TUTORIAL_DONE_STEP,
   findModule,
@@ -78,6 +80,8 @@ export function createDefaultProfile() {
     },
     availableContracts: [],
     activeContracts: [],
+    hiredWingmen: [],
+    activeWingmen: [],
     tutorialStep: 0,
     tutorialFlags: {
       minedCount: 0,
@@ -113,6 +117,7 @@ export class GameSimulation {
     this.floatingTexts = [];
     this.beacons = [];
     this.anomalies = [];
+    this.drones = [];
     this.activeEncounter = null;
     this.encounterResult = null;
     this.logs = [];
@@ -154,6 +159,8 @@ export class GameSimulation {
         reputation: { ...base.reputation, ...(parsed.reputation || {}) },
         availableContracts: Array.isArray(parsed.availableContracts) ? parsed.availableContracts : [],
         activeContracts: Array.isArray(parsed.activeContracts) ? parsed.activeContracts : [],
+        hiredWingmen: Array.isArray(parsed.hiredWingmen) ? parsed.hiredWingmen : [],
+        activeWingmen: Array.isArray(parsed.activeWingmen) ? parsed.activeWingmen : [],
         tutorialFlags: { ...base.tutorialFlags, ...(parsed.tutorialFlags || {}) },
         tutorialStep: typeof parsed.tutorialStep === 'number' ? parsed.tutorialStep : 0,
         stats: { ...base.stats, ...(parsed.stats || {}) },
@@ -287,6 +294,127 @@ export class GameSimulation {
       if (pts >= f.thresholds[i]) lv = i;
     }
     return lv;
+  }
+
+  // --- Wingmen Squad (AI Pilots) ---
+
+  getWingmanRecord(id) {
+    return this.profile.hiredWingmen.find((w) => w.id === id) || null;
+  }
+
+  hireWingman(id) {
+    const def = WINGMEN_ROSTER[id];
+    if (!def || this.getWingmanRecord(id)) return false;
+    if (this.profile.credits < def.price) return false;
+
+    this.profile.credits -= def.price;
+    this.profile.hiredWingmen.push({ id, level: 1, exp: 0 });
+    if (this.profile.activeWingmen.length < 2) {
+      this.profile.activeWingmen.push(id);
+    }
+    this.addLog('선술집', `🤝 동료 파일럿 [${def.name}] (${def.roleLabel})을(를) 영입했습니다!`, 'good');
+    this.showToast(`🤝 새 동료 영입: ${def.name} (${def.roleLabel})`, 3.6);
+    audio.playSell();
+    this.saveProfile();
+    return true;
+  }
+
+  toggleDeployWingman(id) {
+    if (!this.getWingmanRecord(id)) return false;
+    const idx = this.profile.activeWingmen.indexOf(id);
+    if (idx >= 0) {
+      this.profile.activeWingmen.splice(idx, 1);
+    } else {
+      if (this.profile.activeWingmen.length >= 2) {
+        this.showToast('편대 동행은 최대 2명까지 가능합니다.');
+        return false;
+      }
+      this.profile.activeWingmen.push(id);
+    }
+    this.saveProfile();
+    return true;
+  }
+
+  grantWingmenExp(amount) {
+    if (!amount || this.profile.activeWingmen.length === 0) return;
+    for (const id of this.profile.activeWingmen) {
+      const rec = this.getWingmanRecord(id);
+      const def = WINGMEN_ROSTER[id];
+      if (!rec || !def) continue;
+      rec.exp += amount;
+      while (rec.level < WINGMAN_EXP_TABLE.length && rec.exp >= WINGMAN_EXP_TABLE[rec.level]) {
+        rec.level += 1;
+        this.addLog('편대 성장', `⭐ 동료 [${def.name}] Lv.${rec.level} 레벨업! 능력치가 강화되었습니다.`, 'good');
+        this.showToast(`⭐ 동료 [${def.name}] Lv.${rec.level} 달성!`, 3.8);
+        audio.playWarpComplete();
+        const entity = this.ships.find((s) => s.isWingman && s.wingmanId === id);
+        if (entity) {
+          const mult = 1 + (rec.level - 1) * 0.14;
+          entity.callsign = `★ ${def.name} Lv.${rec.level}`;
+          entity.maxHp = Math.round(def.hp * mult);
+          entity.hp = entity.maxHp;
+          entity.maxShield = Math.round(def.shield * mult);
+          entity.shield = entity.maxShield;
+          entity.damage = Math.round(def.damage * mult);
+          this.setBubble(entity, '⭐', 2.4);
+        }
+      }
+    }
+  }
+
+  spawnActiveWingmen() {
+    this.ships = this.ships.filter((s) => !s.isWingman);
+    if (!this.player) return;
+    this.profile.activeWingmen.forEach((id, idx) => {
+      const def = WINGMEN_ROSTER[id];
+      const rec = this.getWingmanRecord(id);
+      if (!def || !rec) return;
+      const mult = 1 + (rec.level - 1) * 0.14;
+      const offsetY = idx === 0 ? -42 : 42;
+      this.ships.push({
+        id: uid(),
+        isPlayer: false,
+        isWingman: true,
+        wingmanId: id,
+        wingmanRole: def.role,
+        faction: 'ally',
+        role: 'wingman',
+        tag: '★',
+        callsign: `★ ${def.name} Lv.${rec.level}`,
+        sprite: def.sprite,
+        x: clamp(this.player.x - 36, 90, WORLD_WIDTH - 90),
+        y: clamp(this.player.y + offsetY, 90, WORLD_HEIGHT - 90),
+        vx: 0,
+        vy: 0,
+        angle: 0,
+        radius: 14,
+        hp: Math.round(def.hp * mult),
+        maxHp: Math.round(def.hp * mult),
+        shield: Math.round(def.shield * mult),
+        maxShield: Math.round(def.shield * mult),
+        shieldRegen: 7 * mult,
+        shieldDelay: 0,
+        speed: def.speed,
+        damage: Math.round(def.damage * mult),
+        range: def.range,
+        fireCooldown: def.fireCooldown,
+        weaponCooldown: 0.2,
+        laserColor: def.color,
+        isRailgun: def.role === 'sniper',
+        miningProgress: 0,
+        chatterTimer: randRange(9, 16),
+        formationOffset: { x: -46, y: offsetY },
+        bubble: { text: '👍', life: 1.8, maxLife: 1.8 },
+        hitFlash: 0,
+        shieldPulse: 0,
+        trailTimer: 0,
+      });
+    });
+  }
+
+  clearWingmenFromSpace() {
+    this.ships = this.ships.filter((s) => !s.isWingman);
+    this.drones = [];
   }
 
   addReputation(factionId, delta) {
@@ -483,6 +611,7 @@ export class GameSimulation {
     this.profile.credits += finalCredits;
     this.profile.stats.contractsCompleted = (this.profile.stats.contractsCompleted || 0) + 1;
     this.addReputation(contract.faction, contract.rewardRep);
+    this.grantWingmenExp(35);
 
     const fac = FACTIONS[contract.faction];
     this.addLog('의뢰 완료', `🎉 [${contract.title}] 완료! +${finalCredits} CR (${fac.name} +${contract.rewardRep})`, 'good');
@@ -801,6 +930,7 @@ export class GameSimulation {
 
     this.anomalies = this.anomalies.filter((a) => a.id !== this.activeEncounter.anomalyId);
     this.profile.stats.encountersResolved = (this.profile.stats.encountersResolved || 0) + 1;
+    this.grantWingmenExp(15);
     this.addLog('조우', `${tpl.title}: ${resultText}`, tone);
     this.encounterResult = { title: tpl.title, icon: tpl.icon, text: resultText, tone };
     this.activeEncounter = null;
@@ -878,6 +1008,7 @@ export class GameSimulation {
       skillCooldown: 0,
       beaconCooldown: 0,
       overclockTimer: 0,
+      cloakTimer: 0,
       miningProgress: 0,
       miningTargetId: null,
       isMiningActive: false,
@@ -919,6 +1050,7 @@ export class GameSimulation {
     this.floatingTexts = [];
     this.beacons = [];
     this.anomalies = [];
+    this.drones = [];
     this.activeEncounter = null;
     this.encounterResult = null;
     this.manualTarget = null;
@@ -1205,6 +1337,7 @@ export class GameSimulation {
 
     this.addLog('시스템', `${this.sector.name}로 출항했습니다. (모드: ${this.getPresetObj().label})`, 'info');
     this.ensureContractWorldTargets();
+    this.spawnActiveWingmen();
     audio.playChime(523.25, 0.16, 0.045);
     this.saveProfile();
   }
@@ -1330,6 +1463,11 @@ export class GameSimulation {
         }
       }
       this.addFloatingText(this.player.x, this.player.y - 22, '미사일 일제 사격!', '#ffd166');
+    } else if (util.skillId === 'cloak') {
+      this.player.cloakTimer = 7.0;
+      this.setBubble(this.player, '👻', 1.8);
+      this.addFloatingText(this.player.x, this.player.y - 22, '스텔스 은신 가동!', '#c792ff');
+      this.spawnBurst(this.player.x, this.player.y, '#c792ff', 14);
     }
 
     if (this.profile.tutorialStep === 5) {
@@ -1732,6 +1870,7 @@ export class GameSimulation {
     p.skillCooldown = Math.max(0, p.skillCooldown - dt);
     p.beaconCooldown = Math.max(0, p.beaconCooldown - dt);
     p.overclockTimer = Math.max(0, p.overclockTimer - dt);
+    p.cloakTimer = Math.max(0, p.cloakTimer - dt);
     p.hitFlash = Math.max(0, p.hitFlash - dt);
     p.shieldPulse = Math.max(0, p.shieldPulse - dt);
     p.shieldDelay = Math.max(0, p.shieldDelay - dt);
@@ -1825,14 +1964,21 @@ export class GameSimulation {
     }
 
     if (combatTarget && dist(p, combatTarget) <= stats.weapon.range && p.weaponCooldown <= 0) {
-      this.fireWeapon(p, combatTarget, stats.damage, stats.weapon.color, stats.weapon.projSpeed);
+      this.fireWeapon(p, combatTarget, stats.damage, stats.weapon.color, stats.weapon.projSpeed, stats.weapon.isRailgun);
       p.weaponCooldown = stats.weapon.cooldown * (p.overclockTimer > 0 ? 0.8 : 1.0);
       combatTarget.damagedByPlayer = true;
       audio.playLaser(true);
     }
 
+    // Combat Drones (when Drone Bay weapon is equipped)
+    this.updateCombatDrones(dt, stats);
+
     // Determine autopilot movement objective
-    const moveSpeed = p.speed * (p.overclockTimer > 0 ? 1.32 : 1.0) * (p.warpActive ? 0.45 : 1.0);
+    const moveSpeed =
+      p.speed *
+      (p.overclockTimer > 0 ? 1.32 : 1.0) *
+      (p.cloakTimer > 0 ? 1.45 : 1.0) *
+      (p.warpActive ? 0.45 : 1.0);
     let desiredTarget = null;
     let orbitDist = 0;
 
@@ -2074,6 +2220,7 @@ export class GameSimulation {
         this.profile.stats.oresMined += 1;
         this.addFloatingText(ast.x, ast.y - 20, `+1 ${item.name} 채굴!`, item.color);
         audio.playLoot();
+        this.grantWingmenExp(5);
 
         // Update active Resource Order contracts
         for (const c of [...this.profile.activeContracts]) {
@@ -2124,6 +2271,8 @@ export class GameSimulation {
 
     if (s.faction === 'pirate') {
       this.updatePirateAI(s, dt);
+    } else if (s.isWingman) {
+      this.updateWingmanAI(s, dt);
     } else {
       this.updateAllyAI(s, dt);
     }
@@ -2245,13 +2394,184 @@ export class GameSimulation {
     }
   }
 
+  updateCombatDrones(dt, stats) {
+    const desired = stats.weapon.droneCount || 0;
+    if (desired === 0 || this.docked || !this.player) {
+      this.drones = [];
+      return;
+    }
+    while (this.drones.length < desired) {
+      const idx = this.drones.length;
+      this.drones.push({
+        orbitAngle: (idx * Math.PI * 2) / desired,
+        x: this.player.x,
+        y: this.player.y,
+        fireCooldown: randRange(0.1, 0.5),
+      });
+    }
+    if (this.drones.length > desired) {
+      this.drones.length = desired;
+    }
+
+    const p = this.player;
+    for (let i = 0; i < this.drones.length; i++) {
+      const dr = this.drones[i];
+      dr.orbitAngle += dt * 1.9;
+      const targetX = p.x + Math.cos(dr.orbitAngle) * 36;
+      const targetY = p.y + Math.sin(dr.orbitAngle) * 36;
+      dr.x += (targetX - dr.x) * Math.min(1, dt * 8);
+      dr.y += (targetY - dr.y) * Math.min(1, dt * 8);
+      dr.fireCooldown = Math.max(0, dr.fireCooldown - dt);
+
+      if (dr.fireCooldown <= 0) {
+        const enemy = this.findNearestShip(dr, 'pirate', 270);
+        if (enemy) {
+          dr.fireCooldown = 0.72;
+          const ang = Math.atan2(enemy.y - dr.y, enemy.x - dr.x);
+          this.projectiles.push({
+            id: uid(),
+            ownerId: 'player',
+            faction: 'ally',
+            x: dr.x,
+            y: dr.y,
+            vx: Math.cos(ang) * 470,
+            vy: Math.sin(ang) * 470,
+            damage: Math.max(6, Math.round(stats.damage * 0.55)),
+            color: '#6be3d4',
+            life: 0.75,
+            size: 2,
+          });
+          enemy.damagedByPlayer = true;
+        }
+      }
+    }
+  }
+
+  updateWingmanAI(s, dt) {
+    if (this.docked || !this.player) return;
+    const p = this.player;
+    const stats = this.getPlayerDerivedStats();
+    const def = WINGMEN_ROSTER[s.wingmanId];
+    const rec = this.getWingmanRecord(s.wingmanId);
+    const lvMult = rec ? 1 + (rec.level - 1) * 0.14 : 1;
+
+    // Occasional cozy flavor chatter
+    s.chatterTimer -= dt;
+    if (s.chatterTimer <= 0 && def) {
+      s.chatterTimer = randRange(18, 30);
+      this.setBubble(s, s.wingmanRole === 'miner' ? '⛏' : s.wingmanRole === 'medic' ? '💚' : '⚡', 1.7);
+    }
+
+    // Combat firing (sniper prioritizes bounty/boss targets)
+    let enemy = null;
+    if (s.wingmanRole === 'sniper') {
+      enemy =
+        this.ships.find((e) => e.faction === 'pirate' && (e.isBountyTarget || e.role === 'boss') && dist(s, e) <= s.range) ||
+        this.findNearestShip(s, 'pirate', s.range);
+    } else {
+      enemy = this.findNearestShip(s, 'pirate', s.wingmanRole === 'escort' ? 440 : 320);
+    }
+
+    if (enemy && dist(s, enemy) <= s.range && s.weaponCooldown <= 0) {
+      this.fireWeapon(s, enemy, s.damage, s.laserColor, s.isRailgun ? 820 : 440, s.isRailgun);
+      s.weaponCooldown = s.fireCooldown;
+      enemy.damagedByPlayer = true;
+      audio.playLaser(false);
+    }
+
+    const formationSpot = {
+      x: clamp(p.x + s.formationOffset.x, 80, WORLD_WIDTH - 80),
+      y: clamp(p.y + s.formationOffset.y, 80, WORLD_HEIGHT - 80),
+    };
+
+    if (s.wingmanRole === 'medic') {
+      const hurt = [p, ...this.ships.filter((x) => x.isWingman && x.id !== s.id)].find(
+        (a) => a.hp < a.maxHp * 0.96 || a.shield < a.maxShield * 0.92
+      );
+      if (hurt && dist(s, hurt) < 220) {
+        hurt.hp = Math.min(hurt.maxHp, hurt.hp + 9 * lvMult * dt);
+        hurt.shield = Math.min(hurt.maxShield, hurt.shield + 11 * lvMult * dt);
+        this.beams.push({
+          x1: s.x,
+          y1: s.y,
+          x2: hurt.x,
+          y2: hurt.y,
+          color: '#7ce38b',
+          width: 2.2,
+          life: 0.08,
+        });
+      }
+      this.steerTowards(s, hurt || formationSpot, s.speed, 68, dt);
+    } else if (s.wingmanRole === 'miner') {
+      const cargoRoom = this.profile.unbankedCargo.length < stats.cargoCap;
+      const ast = cargoRoom ? this.findBestAsteroid(p) : null;
+      if (ast && dist(ast, p) < 420) {
+        this.steerTowards(s, ast, s.speed, 58, dt);
+        if (dist(s, ast) < 120) {
+          s.miningProgress += dt * 0.45 * lvMult;
+          this.beams.push({
+            x1: s.x,
+            y1: s.y,
+            x2: ast.x,
+            y2: ast.y,
+            color: '#f2c46d',
+            width: 2,
+            life: 0.08,
+          });
+          if (s.miningProgress >= 1) {
+            s.miningProgress = 0;
+            const item = LOOT_ITEMS[ast.itemId];
+            if (this.profile.unbankedCargo.length < stats.cargoCap) {
+              this.profile.unbankedCargo.push(ast.itemId);
+              this.profile.stats.oresMined += 1;
+              this.addFloatingText(ast.x, ast.y - 18, `+1 ${item.name} (${def.name})`, item.color);
+              for (const c of [...this.profile.activeContracts]) {
+                if (c.type === 'order' && c.status === 'active' && c.itemId === ast.itemId) {
+                  c.progress += 1;
+                  if (c.progress >= c.goal) this.completeContract(c);
+                }
+              }
+            }
+            ast.charges -= 1;
+            if (ast.charges <= 0) {
+              this.asteroids = this.asteroids.filter((a) => a.id !== ast.id);
+            }
+          }
+        }
+      } else {
+        this.steerTowards(s, formationSpot, s.speed, 0, dt);
+      }
+    } else if (s.wingmanRole === 'scavenger') {
+      const cargoRoom = this.profile.unbankedCargo.length < stats.cargoCap;
+      const crate = cargoRoom ? this.findNearestCrate(p, 420) : null;
+      if (crate) {
+        this.steerTowards(s, crate, s.speed * 1.1, 0, dt);
+        if (dist(s, crate) < 28) {
+          const item = LOOT_ITEMS[crate.itemId];
+          this.profile.unbankedCargo.push(crate.itemId);
+          this.crates = this.crates.filter((c) => c.id !== crate.id);
+          this.addFloatingText(s.x, s.y - 18, `인양: ${item.name} (${def.name})`, item.color);
+          audio.playLoot();
+        }
+      } else if (enemy && dist(enemy, p) < 380) {
+        this.steerTowards(s, enemy, s.speed, s.range * 0.72, dt);
+      } else {
+        this.steerTowards(s, formationSpot, s.speed, 0, dt);
+      }
+    } else if (s.wingmanRole === 'escort' && enemy && dist(enemy, p) < 440) {
+      this.steerTowards(s, enemy, s.speed, s.range * 0.65, dt);
+    } else {
+      this.steerTowards(s, formationSpot, s.speed, 0, dt);
+    }
+  }
+
   updatePirateAI(s, dt) {
     // Pick nearest valid target (player if undocked & away from station safe zone, or ally ships)
     let bestTarget = null;
     let bestDist = 520;
 
-    // Keep early mining tutorial (Steps 1-2) peaceful so new players learn calmly
-    const playerProtected = this.profile.tutorialStep <= 2;
+    // Keep early mining tutorial (Steps 1-2) peaceful and respect Stealth Cloaking!
+    const playerProtected = this.profile.tutorialStep <= 2 || (this.player && this.player.cloakTimer > 0);
     if (!this.docked && !playerProtected && this.player && dist(this.player, STATION_POS) > 210) {
       const d = dist(s, this.player);
       if (d < bestDist) {
@@ -2362,8 +2682,20 @@ export class GameSimulation {
     }
   }
 
-  fireWeapon(shooter, target, damage, color, projSpeed) {
+  fireWeapon(shooter, target, damage, color, projSpeed, isRailgun = false) {
     const ang = Math.atan2(target.y - shooter.y, target.x - shooter.x) + randRange(-0.04, 0.04);
+    if (isRailgun) {
+      this.beams.push({
+        x1: shooter.x,
+        y1: shooter.y,
+        x2: target.x,
+        y2: target.y,
+        color,
+        width: 3,
+        glow: true,
+        life: 0.14,
+      });
+    }
     this.projectiles.push({
       id: uid(),
       ownerId: shooter.id,
@@ -2374,8 +2706,8 @@ export class GameSimulation {
       vy: Math.sin(ang) * projSpeed,
       damage,
       color,
-      life: 1.15,
-      size: shooter.role === 'boss' ? 4 : 3,
+      life: isRailgun ? 0.75 : 1.15,
+      size: isRailgun ? 4 : shooter.role === 'boss' ? 4 : 3,
     });
   }
 
@@ -2473,11 +2805,12 @@ export class GameSimulation {
         const nearPlayer = !this.docked && this.player && dist(s, this.player) < 520;
         if (s.damagedByPlayer || nearPlayer) {
           const stats = this.getPlayerDerivedStats();
-          const bountyBonus = 1 + this.getFactionLevel('bounty') * 0.15;
+          const bountyBonus = 1 + this.getFactionLevel('bounty') * 0.15 + (this.profile.activeWingmen.includes('jett') ? 0.15 : 0);
           const bounty = Math.round(s.bounty * stats.hull.coopBonus * bountyBonus);
           this.profile.credits += bounty;
           this.profile.stats.piratesDefeated += 1;
           this.addReputation('bounty', s.role === 'boss' ? 25 : 4);
+          this.grantWingmenExp(s.role === 'boss' ? 45 : 18);
           this.addFloatingText(s.x, s.y - 18, `현상금 +${bounty} CR`, '#ffd978');
           this.addLog('전투', `${s.callsign} 격파! 현상금 +${bounty} CR`, 'good');
 
@@ -2577,6 +2910,7 @@ export class GameSimulation {
     this.player.warpProgress = 0;
     this.player.statusText = '정거장 도킹 중';
     this.docked = true;
+    this.clearWingmenFromSpace();
     this.profile.stats.extractions += 1;
 
     this.lastSummary = {
@@ -2641,6 +2975,7 @@ export class GameSimulation {
     p.warpProgress = 0;
     p.statusText = '구난선 예인 복귀';
     this.docked = true;
+    this.clearWingmenFromSpace();
 
     this.lastSummary = {
       type: 'rescued',
