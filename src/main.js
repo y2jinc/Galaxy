@@ -19,6 +19,14 @@ canvas.addEventListener('click', (e) => {
   sim.handleWorldClick(worldPos.x, worldPos.y);
 });
 
+// Hover feedback on asteroids & ships
+canvas.addEventListener('mousemove', (e) => {
+  if (sim.docked) return;
+  const worldPos = renderer.screenToWorld(e.clientX, e.clientY);
+  sim.updateHover(worldPos.x, worldPos.y);
+  canvas.style.cursor = sim.hoverEntity ? 'pointer' : 'crosshair';
+});
+
 // Mouse wheel smooth zoom
 canvas.addEventListener(
   'wheel',

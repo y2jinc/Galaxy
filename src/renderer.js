@@ -196,8 +196,14 @@ export class GameRenderer {
   }
 
   drawAsteroids(ctx, sim) {
+    const p = !sim.docked ? sim.player : null;
     for (const a of sim.asteroids) {
       const sp = getSprite(a.sprite, 2);
+      const item = LOOT_ITEMS[a.itemId];
+      const isMiningTarget = p && p.miningTargetId === a.id;
+      const isHovered = sim.hoverEntity?.type === 'asteroid' && sim.hoverEntity.id === a.id;
+      const nearPlayer = p && Math.hypot(p.x - a.x, p.y - a.y) < 380;
+
       ctx.save();
       ctx.translate(Math.round(a.x), Math.round(a.y));
       ctx.rotate(a.rot);
@@ -211,6 +217,82 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.arc(a.x, a.y, a.radius + 5, 0, Math.PI * 2);
         ctx.stroke();
+      }
+
+      // Hover ring
+      if (isHovered) {
+        ctx.strokeStyle = '#ffd978';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, a.radius + 8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Active mining target indicator + progress bar
+      if (isMiningTarget) {
+        const pulseR = a.radius + 7 + Math.sin(sim.time * 5) * 2;
+        ctx.strokeStyle = p.isMiningActive ? '#f2c46d' : 'rgba(242, 196, 109, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, pulseR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Dotted approach line while flying toward asteroid
+        if (!p.isMiningActive) {
+          ctx.strokeStyle = 'rgba(242, 196, 109, 0.38)';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(a.x, a.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          // Crisp Mining Progress Bar below asteroid
+          const bw = 44;
+          const bx = Math.round(a.x - bw / 2);
+          const by = Math.round(a.y + a.radius + 9);
+          const pct = Math.max(0, Math.min(1, p.miningProgress));
+
+          ctx.fillStyle = 'rgba(11, 16, 32, 0.88)';
+          ctx.fillRect(bx - 1, by - 1, bw + 2, 7);
+          ctx.fillStyle = a.kind === 'rich' ? '#6ef5d2' : '#f2c46d';
+          ctx.fillRect(bx, by, Math.round(bw * pct), 5);
+
+          ctx.font = 'bold 10px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#ffd978';
+          ctx.fillText(`⛏ ${Math.round(pct * 100)}%`, Math.round(a.x), by + 16);
+        }
+
+        // Step 1 beginner pointer badge so player sees auto-mining instantly
+        if (sim.profile.tutorialStep === 1) {
+          const badgeY = Math.round(a.y - a.radius - 24 + Math.sin(sim.time * 4) * 2);
+          const label = p.isMiningActive ? '⬇ 자동 채굴 중!' : '⬇ 채굴하러 이동 중';
+          ctx.font = 'bold 10.5px sans-serif';
+          const tw = ctx.measureText(label).width + 12;
+          ctx.fillStyle = 'rgba(17, 25, 46, 0.92)';
+          ctx.fillRect(Math.round(a.x - tw / 2), badgeY - 11, Math.round(tw), 16);
+          ctx.strokeStyle = '#f2c46d';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(Math.round(a.x - tw / 2), badgeY - 11, Math.round(tw), 16);
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#ffd978';
+          ctx.fillText(label, Math.round(a.x), badgeY + 1);
+        }
+      }
+
+      // Subtle ore name label (nearby, hovered, or targeted)
+      if (item && (isHovered || isMiningTarget || nearPlayer)) {
+        ctx.font = isHovered || isMiningTarget ? 'bold 10.5px sans-serif' : '10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = isHovered ? '#ffffff' : item.color;
+        const text = isHovered
+          ? `⛏ ${item.name} (클릭해서 채굴)`
+          : `${a.kind === 'rich' ? '✨ ' : ''}${item.name}`;
+        ctx.fillText(text, Math.round(a.x), Math.round(a.y - a.radius - 7));
       }
     }
   }
@@ -237,13 +319,31 @@ export class GameRenderer {
 
   drawBeams(ctx, sim) {
     for (const b of sim.beams) {
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = b.width;
-      ctx.globalAlpha = 0.72;
-      ctx.beginPath();
-      ctx.moveTo(b.x1, b.y1);
-      ctx.lineTo(b.x2, b.y2);
-      ctx.stroke();
+      if (b.glow) {
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = b.width + 4;
+        ctx.globalAlpha = 0.25;
+        ctx.beginPath();
+        ctx.moveTo(b.x1, b.y1);
+        ctx.lineTo(b.x2, b.y2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#fff5d6';
+        ctx.lineWidth = Math.max(1.5, b.width - 2);
+        ctx.globalAlpha = 0.92;
+        ctx.beginPath();
+        ctx.moveTo(b.x1, b.y1);
+        ctx.lineTo(b.x2, b.y2);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = b.width;
+        ctx.globalAlpha = 0.72;
+        ctx.beginPath();
+        ctx.moveTo(b.x1, b.y1);
+        ctx.lineTo(b.x2, b.y2);
+        ctx.stroke();
+      }
     }
     ctx.globalAlpha = 1;
   }

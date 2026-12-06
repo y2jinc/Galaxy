@@ -106,6 +106,7 @@ export class GameSimulation {
     this.player = null;
     this.manualTarget = null;
     this.manualWaypoint = null;
+    this.hoverEntity = null;
 
     this.stationTurretCooldown = 0;
     this.eventTimer = 18;
@@ -308,6 +309,7 @@ export class GameSimulation {
       overclockTimer: 0,
       miningProgress: 0,
       miningTargetId: null,
+      isMiningActive: false,
       warpActive: false,
       warpProgress: 0,
       warpJammed: false,
@@ -844,13 +846,13 @@ export class GameSimulation {
       }
     }
 
-    // Check asteroid/wreck click
+    // Check asteroid/wreck click (generous hitbox)
     for (const a of this.asteroids) {
-      if (dist(a, { x: worldX, y: worldY }) <= a.radius + 16) {
+      if (dist(a, { x: worldX, y: worldY }) <= a.radius + 26) {
         this.manualTarget = { type: 'asteroid', id: a.id };
         this.manualWaypoint = null;
         const item = LOOT_ITEMS[a.itemId];
-        this.showToast(`⛏ 채굴 지정: ${item.name}`);
+        this.showToast(`⛏ 채굴 목표 변경: ${item.name}`);
         audio.playChime(480, 0.08, 0.03);
         return;
       }
@@ -860,6 +862,26 @@ export class GameSimulation {
     this.manualTarget = null;
     this.manualWaypoint = { x: clamp(worldX, 90, WORLD_WIDTH - 90), y: clamp(worldY, 90, WORLD_HEIGHT - 90) };
     this.showToast('🧭 지정 지점으로 이동합니다');
+  }
+
+  updateHover(worldX, worldY) {
+    if (this.docked) {
+      this.hoverEntity = null;
+      return;
+    }
+    for (const a of this.asteroids) {
+      if (dist(a, { x: worldX, y: worldY }) <= a.radius + 26) {
+        this.hoverEntity = { type: 'asteroid', id: a.id };
+        return;
+      }
+    }
+    for (const s of this.ships) {
+      if (dist(s, { x: worldX, y: worldY }) <= s.radius + 18) {
+        this.hoverEntity = { type: 'ship', id: s.id };
+        return;
+      }
+    }
+    this.hoverEntity = null;
   }
 
   // --- Economy / Station Shop ---
@@ -1133,6 +1155,15 @@ export class GameSimulation {
     // Auto-warp safety checks (active once unlocked)
     const cargoFull = this.profile.unbankedCargo.length >= stats.cargoCap;
     const lowHp = p.hp / p.maxHp <= 0.35;
+
+    // Safeguard: if returning save already had full cargo at Step 1, immediately unlock Step 2 (Warp)
+    if (this.profile.tutorialStep === 1 && cargoFull) {
+      this.advanceTutorial(1, '화물칸 만재! [4] 워프 귀환 기능이 해금되었습니다');
+    }
+
+    p.miningTargetId = null;
+    p.isMiningActive = false;
+
     if (!p.warpActive && this.getUnlocks().autoSafety) {
       if (this.profile.autoWarpHp && lowHp) {
         this.toggleWarp();
@@ -1215,8 +1246,8 @@ export class GameSimulation {
         const ast = this.asteroids.find((a) => a.id === this.manualTarget.id);
         if (ast && !cargoFull) {
           desiredTarget = ast;
-          orbitDist = 66;
-          if (!p.warpActive) p.statusText = `⛏ ${LOOT_ITEMS[ast.itemId].name} 채굴`;
+          orbitDist = 62;
+          p.miningTargetId = ast.id;
           this.tryMineAsteroid(p, ast, dt, stats);
         } else {
           this.manualTarget = null;
@@ -1290,8 +1321,8 @@ export class GameSimulation {
           const ast = this.findBestAsteroid(p);
           if (ast) {
             desiredTarget = ast;
-            orbitDist = 64;
-            if (!p.warpActive) p.statusText = `⛏ ${LOOT_ITEMS[ast.itemId].name} 채굴 중`;
+            orbitDist = 62;
+            p.miningTargetId = ast.id;
             this.tryMineAsteroid(p, ast, dt, stats);
           }
         }
@@ -1308,38 +1339,48 @@ export class GameSimulation {
   }
 
   tryMineAsteroid(p, ast, dt, stats) {
-    if (dist(p, ast) > 105) return;
-    const rate = 0.55 * stats.miningPower * (p.overclockTimer > 0 ? 1.55 : 1.0);
+    const item = LOOT_ITEMS[ast.itemId];
+    if (dist(p, ast) > 140) {
+      if (!p.warpActive) p.statusText = `🧭 ${item.name} 소행성으로 이동 중...`;
+      return;
+    }
+
+    p.isMiningActive = true;
+    const rate = 0.62 * stats.miningPower * (p.overclockTimer > 0 ? 1.55 : 1.0);
     p.miningProgress += dt * rate;
+    if (!p.warpActive) {
+      p.statusText = `⛏ ${item.name} 자동 채굴 중 (${Math.min(100, Math.round(p.miningProgress * 100))}%)`;
+    }
+
     this.beams.push({
       x1: p.x,
       y1: p.y,
       x2: ast.x,
       y2: ast.y,
       color: ast.kind === 'rich' ? '#6ef5d2' : '#f2c46d',
-      width: 2,
+      width: 4,
+      glow: true,
       life: 0.08,
     });
-    if (Math.random() < dt * 10) {
+    if (Math.random() < dt * 14) {
       this.particles.push({
-        x: ast.x + randRange(-8, 8),
-        y: ast.y + randRange(-8, 8),
-        vx: randRange(-25, 25),
-        vy: randRange(-25, 25),
-        color: '#f2c46d',
-        life: 0.35,
-        maxLife: 0.35,
+        x: ast.x + randRange(-10, 10),
+        y: ast.y + randRange(-10, 10),
+        vx: randRange(-32, 32),
+        vy: randRange(-32, 32),
+        color: ast.kind === 'rich' ? '#6ef5d2' : '#ffd978',
+        life: 0.4,
+        maxLife: 0.4,
         size: 2,
       });
     }
 
     if (p.miningProgress >= 1.0) {
       p.miningProgress = 0;
-      const item = LOOT_ITEMS[ast.itemId];
       if (this.profile.unbankedCargo.length < stats.cargoCap) {
         this.profile.unbankedCargo.push(ast.itemId);
         this.profile.stats.oresMined += 1;
-        this.addFloatingText(ast.x, ast.y - 16, `+1 ${item.name}`, item.color);
+        this.addFloatingText(ast.x, ast.y - 20, `+1 ${item.name} 채굴!`, item.color);
         audio.playLoot();
 
         if (this.profile.tutorialStep === 1) {
