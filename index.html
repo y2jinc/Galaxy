@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DRIFTWOOD SECTOR</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Top Bar -->
+  <header class="hud-top">
+    <div class="hud-top-left">
+      <span id="hud-sector-badge" class="badge badge-sector">Tier 1. 여명 궤도 ★☆☆</span>
+      <span id="hud-pop-badge" class="badge">👥 섹터 함선: 0</span>
+      <span id="hud-comm-badge" class="badge badge-gold">🛰 정거장 Lv.0</span>
+    </div>
+    <div class="hud-top-right">
+      <button id="btn-zoom-out" class="icon-btn" title="축소">−</button>
+      <button id="btn-zoom-in" class="icon-btn" title="확대">+</button>
+      <button id="btn-audio" class="icon-btn" title="사운드 켜기/끄기">🔇 소리</button>
+      <button id="btn-open-dock" class="icon-btn accent-btn" title="정거장 도크 / 워프">🛰 정거장</button>
+    </div>
+  </header>
+
+  <!-- Top-Left Ship Status Card -->
+  <aside id="ship-card" class="hud-panel ship-card">
+    <div class="ship-header">
+      <div>
+        <div id="hud-callsign" class="ship-name">드리프터-01</div>
+        <div id="hud-hull-name" class="ship-sub">MK-I 드리프터</div>
+      </div>
+      <div class="credits-box">
+        <div id="hud-credits" class="credits-val">120 CR</div>
+        <div id="hud-unbanked" class="credits-sub">미정산 +0 CR</div>
+      </div>
+    </div>
+
+    <div class="bar-row">
+      <span class="bar-label">HP</span>
+      <div class="bar-track"><div id="bar-hp" class="bar-fill fill-hp"></div></div>
+      <span id="val-hp" class="bar-num">120/120</span>
+    </div>
+    <div class="bar-row">
+      <span class="bar-label">SHD</span>
+      <div class="bar-track"><div id="bar-shd" class="bar-fill fill-shd"></div></div>
+      <span id="val-shd" class="bar-num">70/70</span>
+    </div>
+    <div class="bar-row">
+      <span class="bar-label">화물</span>
+      <div class="bar-track"><div id="bar-cargo" class="bar-fill fill-cargo"></div></div>
+      <span id="val-cargo" class="bar-num">0/12</span>
+    </div>
+
+    <div id="hud-status" class="status-line">정거장 도킹 중</div>
+  </aside>
+
+  <!-- Top-Right Radar & Comms -->
+  <aside class="hud-right-col">
+    <div class="hud-panel radar-panel">
+      <div class="panel-title">SECTOR RADAR</div>
+      <canvas id="radar-canvas" width="180" height="120"></canvas>
+      <div class="radar-legend">
+        <span><i class="dot dot-me"></i>나</span>
+        <span><i class="dot dot-ally"></i>아군</span>
+        <span><i class="dot dot-rich"></i>희귀광맥</span>
+        <span><i class="dot dot-pirate"></i>해적</span>
+      </div>
+    </div>
+
+    <div class="hud-panel log-panel">
+      <div class="panel-title">통신 로그</div>
+      <div id="comms-log" class="comms-list"></div>
+    </div>
+  </aside>
+
+  <!-- Center Warp & Toast Indicator -->
+  <div id="toast-banner" class="toast hidden"></div>
+  <div id="warp-overlay" class="warp-box hidden">
+    <div id="warp-label" class="warp-label">🌀 워프 드라이브 충전 중... 6.0s</div>
+    <div class="warp-track"><div id="warp-fill" class="warp-fill"></div></div>
+  </div>
+
+  <!-- Bottom Tactical Control Dock -->
+  <footer id="bottom-dock" class="hud-bottom">
+    <div class="preset-row">
+      <div class="preset-group" id="preset-buttons"></div>
+      <div class="safety-group">
+        <label class="toggle-chip">
+          <input type="checkbox" id="chk-auto-hp" />
+          <span>HP 35% 자동귀환</span>
+        </label>
+        <label class="toggle-chip">
+          <input type="checkbox" id="chk-auto-full" />
+          <span>만재 자동귀환</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="action-row">
+      <button id="act-mode" class="action-btn">
+        <span class="hotkey">1</span>
+        <span class="act-title" id="act-mode-title">⛏ 모드: 안전 채굴</span>
+        <span class="act-sub">클릭/키로 순환 전환</span>
+      </button>
+      <button id="act-skill" class="action-btn">
+        <span class="hotkey">2</span>
+        <span class="act-title" id="act-skill-title">🛡 실드 과충전</span>
+        <span class="act-sub" id="act-skill-sub">준비 완료</span>
+      </button>
+      <button id="act-beacon" class="action-btn">
+        <span class="hotkey">3</span>
+        <span class="act-title" id="act-beacon-title">📡 신호탄 🆘/💎</span>
+        <span class="act-sub" id="act-beacon-sub">아군 호출 / 광맥 공유</span>
+      </button>
+      <button id="act-warp" class="action-btn action-warp">
+        <span class="hotkey">4</span>
+        <span class="act-title" id="act-warp-title">🌀 워프 귀환</span>
+        <span class="act-sub" id="act-warp-sub">화물 정산 후 정거장 복귀</span>
+      </button>
+    </div>
+    <div class="hint-line">💡 우주를 클릭하면 목표 채굴·교전·이동을 부드럽게 지정할 수 있습니다. (마우스 휠: 줌)</div>
+  </footer>
+
+  <!-- Station Dock Modal -->
+  <section id="station-modal" class="station-backdrop">
+    <div class="station-window">
+      <div class="station-header">
+        <div>
+          <h1>🛰 드리프트우드 정거장 — 도크 #04</h1>
+          <div class="station-sub">우주 배경은 실시간으로 계속 움직입니다 · 편안하게 정비하고 출항하세요</div>
+        </div>
+        <div class="station-header-right">
+          <div class="callsign-wrap">
+            <label for="input-callsign">함선 호출명</label>
+            <input id="input-callsign" type="text" maxlength="12" value="드리프터-01" />
+          </div>
+          <div class="station-credits" id="station-credits">120 CR</div>
+        </div>
+      </div>
+
+      <nav class="station-tabs">
+        <button class="tab-btn active" data-tab="launch">1. 출항 &amp; 정산</button>
+        <button class="tab-btn" data-tab="hangar">2. 선체 &amp; 장비</button>
+        <button class="tab-btn" data-tab="community">3. 공동 프로젝트 &amp; 기록</button>
+      </nav>
+
+      <div id="station-body" class="station-body"></div>
+    </div>
+  </section>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

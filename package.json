@@ -1,0 +1,9 @@
+{
+  "name": "driftwood-sector",
+  "version": "0.1.0",
+  "description": "Cozy 2D pixel-art space autobattler & extraction web game prototype",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  }
+}
