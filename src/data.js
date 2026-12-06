@@ -353,6 +353,60 @@ export const AI_CALLSIGNS = {
   boss: ['공허 약탈선 "크라켄"', '철갑 해적모선 "바실리스크"'],
 };
 
+export const TUTORIAL_STEPS = [
+  {
+    step: 0,
+    title: '1/7 · 첫 출항하기',
+    guide: '드리프트우드 성계에 오신 걸 환영합니다! 아래의 [출항하기] 버튼을 눌러 내 우주선을 우주에 띄워보세요.',
+    unlockHint: '출항 시 기본 항해 화면 개방',
+    reward: 0,
+  },
+  {
+    step: 1,
+    title: '2/7 · 자동 채굴 지켜보기',
+    guide: '함선은 알아서 소행성을 찾아 채굴합니다. 편안히 지켜보며 광석 3개를 모아보세요. (소행성을 클릭해 직접 지정할 수도 있어요)',
+    unlockHint: '완료 시 [4] 워프 귀환 기능 해금',
+    reward: 30,
+  },
+  {
+    step: 2,
+    title: '3/7 · 첫 워프 귀환',
+    guide: '화물이 모였습니다! 우주에서 캔 화물은 정거장으로 가져가야 내 것이 됩니다. 하단의 [4] 워프 귀환을 눌러 복귀하세요.',
+    unlockHint: '완료 시 화물 정산 & 선체 수리 해금',
+    reward: 40,
+  },
+  {
+    step: 3,
+    title: '4/7 · 화물 판매하기',
+    guide: '무사히 귀환했습니다! 정거장의 [화물 일괄 판매] 버튼을 눌러 전리품을 크레딧(CR)으로 바꿔보세요.',
+    unlockHint: '완료 시 [선체 & 장비] 상점 해금',
+    reward: 80,
+  },
+  {
+    step: 4,
+    title: '5/7 · 첫 장비 업그레이드 후 재출항',
+    guide: '[선체 & 장비] 탭이 열렸습니다! 모은 크레딧으로 장비를 1개 구매·장착한 뒤 다시 출항해 보세요.',
+    unlockHint: '완료 시 [1] 모드 전환, [2] 전술 스킬, 레이더 해금',
+    reward: 40,
+  },
+  {
+    step: 5,
+    title: '6/7 · 모드 전환과 전술 스킬',
+    guide: '이제 전투와 호위도 가능합니다! 하단의 [1] 모드 전환과 [2] 전술 스킬을 각각 한 번씩 사용해 보세요.',
+    unlockHint: '완료 시 [3] 동료 호출 신호탄 & 자동 귀환 해금',
+    reward: 50,
+  },
+  {
+    step: 6,
+    title: '7/7 · 신호탄으로 동료 부르기',
+    guide: '우주엔 AI 동료들이 함께 살아갑니다. [3] 신호탄을 한 번 발사해 주변 함선들을 불러보세요!',
+    unlockHint: '완료 시 Tier 2·3 성계와 공동 프로젝트 완전 해금!',
+    reward: 80,
+  },
+];
+
+export const TUTORIAL_DONE_STEP = TUTORIAL_STEPS.length;
+
 export function findModule(slot, id) {
   return MODULES[slot].find((m) => m.id === id) || MODULES[slot][0];
 }

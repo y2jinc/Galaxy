@@ -57,7 +57,7 @@
   </aside>
 
   <!-- Top-Right Radar & Comms -->
-  <aside class="hud-right-col">
+  <aside id="hud-right-col" class="hud-right-col">
     <div class="hud-panel radar-panel">
       <div class="panel-title">SECTOR RADAR</div>
       <canvas id="radar-canvas" width="180" height="120"></canvas>
@@ -75,6 +75,9 @@
     </div>
   </aside>
 
+  <!-- Tutorial Mission Guide (In-Space) -->
+  <aside id="tutorial-hud" class="tutorial-hud hidden"></aside>
+
   <!-- Center Warp & Toast Indicator -->
   <div id="toast-banner" class="toast hidden"></div>
   <div id="warp-overlay" class="warp-box hidden">
@@ -84,9 +87,9 @@
 
   <!-- Bottom Tactical Control Dock -->
   <footer id="bottom-dock" class="hud-bottom">
-    <div class="preset-row">
+    <div id="preset-row" class="preset-row">
       <div class="preset-group" id="preset-buttons"></div>
-      <div class="safety-group">
+      <div id="safety-group" class="safety-group">
         <label class="toggle-chip">
           <input type="checkbox" id="chk-auto-hp" />
           <span>HP 35% 자동귀환</span>
@@ -98,7 +101,11 @@
       </div>
     </div>
 
-    <div class="action-row">
+    <div id="dock-minimal-hint" class="dock-minimal-hint hidden">
+      ⛏ 자동 채굴 가동 중 — 화면을 편안히 지켜보거나, 소행성을 클릭해 채굴 대상을 지정해 보세요.
+    </div>
+
+    <div id="action-row" class="action-row">
       <button id="act-mode" class="action-btn">
         <span class="hotkey">1</span>
         <span class="act-title" id="act-mode-title">⛏ 모드: 안전 채굴</span>
@@ -142,10 +149,11 @@
 
       <nav class="station-tabs">
         <button class="tab-btn active" data-tab="launch">1. 출항 &amp; 정산</button>
-        <button class="tab-btn" data-tab="hangar">2. 선체 &amp; 장비</button>
-        <button class="tab-btn" data-tab="community">3. 공동 프로젝트 &amp; 기록</button>
+        <button class="tab-btn" data-tab="hangar" id="tab-hangar">2. 선체 &amp; 장비</button>
+        <button class="tab-btn" data-tab="community" id="tab-community">3. 공동 프로젝트 &amp; 기록</button>
       </nav>
 
+      <div id="station-tutorial" class="station-tutorial hidden"></div>
       <div id="station-body" class="station-body"></div>
     </div>
   </section>

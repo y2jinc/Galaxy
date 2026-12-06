@@ -9,6 +9,8 @@ import {
   PRESETS,
   COMMUNITY_LEVELS,
   AI_CALLSIGNS,
+  TUTORIAL_STEPS,
+  TUTORIAL_DONE_STEP,
   findModule,
 } from './data.js';
 import { audio } from './audio.js';
@@ -66,6 +68,13 @@ export function createDefaultProfile() {
     communityProgress: 160,
     unbankedCargo: [],
     currentHp: null,
+    tutorialStep: 0,
+    tutorialFlags: {
+      minedCount: 0,
+      boughtUpgrade: false,
+      switchedMode: false,
+      usedSkill: false,
+    },
     stats: {
       sorties: 0,
       extractions: 0,
@@ -120,6 +129,8 @@ export class GameSimulation {
         ...parsed,
         equipped: { ...base.equipped, ...(parsed.equipped || {}) },
         ownedModules: { ...base.ownedModules, ...(parsed.ownedModules || {}) },
+        tutorialFlags: { ...base.tutorialFlags, ...(parsed.tutorialFlags || {}) },
+        tutorialStep: typeof parsed.tutorialStep === 'number' ? parsed.tutorialStep : 0,
         stats: { ...base.stats, ...(parsed.stats || {}) },
       };
     } catch {
@@ -154,6 +165,92 @@ export class GameSimulation {
       if (this.profile.communityProgress >= lvl.goal) unlocked = lvl.level;
     }
     return unlocked;
+  }
+
+  isTutorialActive() {
+    return (this.profile.tutorialStep ?? 0) < TUTORIAL_DONE_STEP;
+  }
+
+  getTutorialInfo() {
+    if (!this.isTutorialActive()) return null;
+    const step = this.profile.tutorialStep;
+    const def = TUTORIAL_STEPS[step];
+    const flags = this.profile.tutorialFlags;
+    let progressText = '';
+    if (step === 1) {
+      progressText = `광석 채굴 ${Math.min(3, flags.minedCount)} / 3`;
+    } else if (step === 4) {
+      progressText = this.hasBoughtAnyUpgrade()
+        ? '✔ 장비 구매 완료 · 이제 [출항하기]를 누르세요'
+        : '장비 1개 구매 대기 중';
+    } else if (step === 5) {
+      const m = flags.switchedMode ? '✔' : '○';
+      const s = flags.usedSkill ? '✔' : '○';
+      progressText = `${m} [1] 모드 전환   ${s} [2] 전술 스킬`;
+    }
+    return { ...def, progressText };
+  }
+
+  getUnlocks() {
+    const s = this.profile.tutorialStep ?? 0;
+    return {
+      warp: s >= 2,
+      trade: s >= 3,
+      hangar: s >= 4,
+      modesAndSkills: s >= 5,
+      radar: s >= 5,
+      beacon: s >= 6,
+      autoSafety: s >= 6,
+      advancedSectors: s >= TUTORIAL_DONE_STEP,
+      community: s >= TUTORIAL_DONE_STEP,
+    };
+  }
+
+  advanceTutorial(expectedStep, unlockMsg = '') {
+    if (this.profile.tutorialStep !== expectedStep) return;
+    const def = TUTORIAL_STEPS[expectedStep];
+    const reward = def ? def.reward : 0;
+    this.profile.tutorialStep = expectedStep + 1;
+    if (reward > 0) {
+      this.profile.credits += reward;
+    }
+    const rewardStr = reward > 0 ? ` (+${reward} CR)` : '';
+    if (this.profile.tutorialStep >= TUTORIAL_DONE_STEP) {
+      this.addLog('튜토리얼', `🎉 모든 튜토리얼 완료! 전체 기능이 해금되었습니다.${rewardStr}`, 'good');
+      this.showToast(`🎉 튜토리얼 완료! Tier 2·3 성계와 전체 기능 해금!${rewardStr}`, 4.5);
+      audio.playWarpComplete();
+    } else if (unlockMsg) {
+      this.addLog('해금', `🔓 ${unlockMsg}${rewardStr}`, 'good');
+      this.showToast(`🔓 ${unlockMsg}${rewardStr}`, 4.0);
+      audio.playSell();
+    }
+    this.saveProfile();
+  }
+
+  skipTutorial() {
+    this.profile.tutorialStep = TUTORIAL_DONE_STEP;
+    this.addLog('튜토리얼', '튜토리얼을 건너뛰어 모든 기능을 개방했습니다.', 'info');
+    this.showToast('🔓 전체 기능이 개방되었습니다!', 3.2);
+    audio.playChime(660, 0.14, 0.045);
+    this.saveProfile();
+  }
+
+  restartTutorial() {
+    this.profile.tutorialStep = 0;
+    this.profile.tutorialFlags = {
+      minedCount: 0,
+      boughtUpgrade: false,
+      switchedMode: false,
+      usedSkill: false,
+    };
+    this.profile.preset = 'mine';
+    this.profile.sectorId = 'tier1';
+    this.docked = true;
+    this.lastSummary = null;
+    this.initSector('tier1');
+    this.createPlayerEntity(true);
+    this.addLog('튜토리얼', '튜토리얼을 처음부터 다시 시작합니다.', 'info');
+    this.saveProfile();
   }
 
   getPlayerDerivedStats() {
@@ -485,8 +582,10 @@ export class GameSimulation {
   // --- Player Station Actions ---
 
   undock(sectorId = this.profile.sectorId) {
-    if (sectorId !== this.sector.id) {
-      this.initSector(sectorId);
+    const unlocks = this.getUnlocks();
+    const targetSector = unlocks.advancedSectors ? sectorId : 'tier1';
+    if (targetSector !== this.sector.id) {
+      this.initSector(targetSector);
     }
     this.createPlayerEntity(true);
     this.syncPlayerStats();
@@ -497,10 +596,42 @@ export class GameSimulation {
     this.docked = false;
     this.lastSummary = null;
     this.profile.stats.sorties += 1;
+
+    if (this.profile.tutorialStep === 0) {
+      this.profile.preset = 'mine';
+      this.profile.tutorialFlags.minedCount = 0;
+      for (let i = 0; i < 3; i++) {
+        this.asteroids.push({
+          id: uid(),
+          kind: i === 2 ? 'rich' : 'asteroid',
+          sprite: i === 2 ? 'asteroid_rich' : 'asteroid_common',
+          x: STATION_POS.x + 220 + i * 75,
+          y: STATION_POS.y + (i - 1) * 70,
+          radius: 18,
+          rot: randRange(0, Math.PI * 2),
+          rotSpeed: 0.1,
+          itemId: i === 2 ? 'silicon' : 'iron',
+          charges: 2,
+          maxCharges: 2,
+        });
+      }
+      this.advanceTutorial(0, '첫 출항 성공! 자동 채굴을 지켜보세요');
+    } else if (this.profile.tutorialStep === 4 && this.hasBoughtAnyUpgrade()) {
+      this.advanceTutorial(4, '기능 해금: [1] 모드 전환 · [2] 전술 스킬 · 레이더!');
+    } else {
+      this.showToast(`🚀 ${this.sector.name} 출항!`);
+    }
+
     this.addLog('시스템', `${this.sector.name}로 출항했습니다. (모드: ${this.getPresetObj().label})`, 'info');
-    this.showToast(`🚀 ${this.sector.name} 출항!`);
     audio.playChime(523.25, 0.16, 0.045);
     this.saveProfile();
+  }
+
+  hasBoughtAnyUpgrade() {
+    if (this.profile.tutorialFlags.boughtUpgrade) return true;
+    const extraHull = this.profile.ownedHulls.length > 1;
+    const extraMod = Object.values(this.profile.ownedModules).some((arr) => arr.length > 1);
+    return extraHull || extraMod;
   }
 
   getPresetObj(id = this.profile.preset) {
@@ -508,6 +639,7 @@ export class GameSimulation {
   }
 
   setPreset(presetId) {
+    if (!this.getUnlocks().modesAndSkills) return;
     if (!PRESETS.some((p) => p.id === presetId)) return;
     this.profile.preset = presetId;
     this.manualTarget = null;
@@ -516,10 +648,15 @@ export class GameSimulation {
     if (this.player && !this.docked) {
       this.setBubble(this.player, obj.icon, 1.4);
     }
+    if (this.profile.tutorialStep === 5) {
+      this.profile.tutorialFlags.switchedMode = true;
+      this.checkStep5Completion();
+    }
     this.saveProfile();
   }
 
   cycleMode() {
+    if (!this.getUnlocks().modesAndSkills) return;
     const idx = PRESETS.findIndex((p) => p.id === this.profile.preset);
     const next = PRESETS[(idx + 1) % PRESETS.length];
     this.setPreset(next.id);
@@ -527,7 +664,16 @@ export class GameSimulation {
     audio.playChime(440 + ((idx + 1) * 45), 0.1, 0.035);
   }
 
+  checkStep5Completion() {
+    if (this.profile.tutorialStep !== 5) return;
+    const f = this.profile.tutorialFlags;
+    if (f.switchedMode && f.usedSkill) {
+      this.advanceTutorial(5, '기능 해금: [3] 동료 호출 신호탄 & 자동 귀환!');
+    }
+  }
+
   triggerSkill() {
+    if (!this.getUnlocks().modesAndSkills) return false;
     if (this.docked || !this.player) return false;
     if (this.player.skillCooldown > 0) return false;
 
@@ -604,10 +750,16 @@ export class GameSimulation {
       this.addFloatingText(this.player.x, this.player.y - 22, '미사일 일제 사격!', '#ffd166');
     }
 
+    if (this.profile.tutorialStep === 5) {
+      this.profile.tutorialFlags.usedSkill = true;
+      this.checkStep5Completion();
+    }
+
     return true;
   }
 
   triggerBeacon() {
+    if (!this.getUnlocks().beacon) return false;
     if (this.docked || !this.player) return false;
     if (this.player.beaconCooldown > 0) return false;
 
@@ -653,10 +805,16 @@ export class GameSimulation {
         }
       }
     }
+
+    if (this.profile.tutorialStep === 6) {
+      this.advanceTutorial(6);
+    }
+
     return true;
   }
 
   toggleWarp() {
+    if (!this.getUnlocks().warp) return;
     if (this.docked || !this.player) return;
     if (this.player.warpActive) {
       this.player.warpActive = false;
@@ -729,6 +887,9 @@ export class GameSimulation {
     this.addCommunityProgress(contrib, '화물 정산 기여');
     this.addLog('정산', `화물 ${count}개를 판매해 +${total} CR을 획득했습니다!`, 'good');
     audio.playSell();
+    if (this.profile.tutorialStep === 3) {
+      this.advanceTutorial(3, '기능 해금: [2. 선체 & 장비] 상점!');
+    }
     this.saveProfile();
     return total;
   }
@@ -762,6 +923,10 @@ export class GameSimulation {
       this.profile.credits -= hull.price;
       this.profile.ownedHulls.push(hullId);
       this.addLog('도크', `새 선체 [${hull.name}]를 구매했습니다!`, 'good');
+      if (this.profile.tutorialStep === 4) {
+        this.profile.tutorialFlags.boughtUpgrade = true;
+        this.showToast('✔ 첫 업그레이드 완료! [1. 출항 & 정산]에서 출항해 보세요');
+      }
       audio.playSell();
     }
     this.profile.hullId = hullId;
@@ -780,6 +945,10 @@ export class GameSimulation {
       this.profile.credits -= mod.price;
       this.profile.ownedModules[slot].push(moduleId);
       this.addLog('도크', `장비 [${mod.name}]를 구매했습니다!`, 'good');
+      if (this.profile.tutorialStep === 4) {
+        this.profile.tutorialFlags.boughtUpgrade = true;
+        this.showToast('✔ 첫 장비 구매 완료! [1. 출항 & 정산]에서 출항해 보세요');
+      }
       audio.playSell();
     }
     this.profile.equipped[slot] = moduleId;
@@ -961,10 +1130,10 @@ export class GameSimulation {
       }
     }
 
-    // Auto-warp safety checks
+    // Auto-warp safety checks (active once unlocked)
     const cargoFull = this.profile.unbankedCargo.length >= stats.cargoCap;
     const lowHp = p.hp / p.maxHp <= 0.35;
-    if (!p.warpActive) {
+    if (!p.warpActive && this.getUnlocks().autoSafety) {
       if (this.profile.autoWarpHp && lowHp) {
         this.toggleWarp();
         this.addLog('안전장치', '체력이 35% 이하로 떨어져 자동 워프 귀환을 시작합니다!', 'warn');
@@ -1172,6 +1341,13 @@ export class GameSimulation {
         this.profile.stats.oresMined += 1;
         this.addFloatingText(ast.x, ast.y - 16, `+1 ${item.name}`, item.color);
         audio.playLoot();
+
+        if (this.profile.tutorialStep === 1) {
+          this.profile.tutorialFlags.minedCount += 1;
+          if (this.profile.tutorialFlags.minedCount >= 3) {
+            this.advanceTutorial(1, '기능 해금: [4] 워프 귀환! 이제 정거장으로 돌아가 보세요');
+          }
+        }
       }
       ast.charges -= 1;
       if (ast.charges <= 0) {
@@ -1331,7 +1507,9 @@ export class GameSimulation {
     let bestTarget = null;
     let bestDist = 520;
 
-    if (!this.docked && this.player && dist(this.player, STATION_POS) > 210) {
+    // Keep early mining tutorial (Steps 1-2) peaceful so new players learn calmly
+    const playerProtected = this.profile.tutorialStep <= 2;
+    if (!this.docked && !playerProtected && this.player && dist(this.player, STATION_POS) > 210) {
       const d = dist(s, this.player);
       if (d < bestDist) {
         bestDist = d;
@@ -1656,6 +1834,12 @@ export class GameSimulation {
 
     this.addLog('워프', `정거장 귀환 완료! (화물 ${cargoCount}개 안전 확보)`, 'good');
     audio.playWarpComplete();
+    if (this.profile.tutorialStep === 2) {
+      if (this.profile.unbankedCargo.length === 0) {
+        this.profile.unbankedCargo.push('iron', 'silicon');
+      }
+      this.advanceTutorial(2, '기능 해금: 화물 정산 & 선체 수리!');
+    }
     this.saveProfile();
   }
 

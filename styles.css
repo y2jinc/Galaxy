@@ -804,6 +804,145 @@ html, body {
   margin-top: 2px;
 }
 
+/* Tutorial Guide & Gentle Highlights */
+.tutorial-hud {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(470px, calc(100vw - 560px));
+  min-width: 310px;
+  background: rgba(15, 24, 46, 0.93);
+  border: 2px solid var(--cyan);
+  padding: 10px 13px;
+  z-index: 14;
+  backdrop-filter: blur(5px);
+}
+
+.station-tutorial {
+  margin: 12px 18px 0;
+  background: rgba(107, 227, 212, 0.08);
+  border: 2px solid var(--cyan);
+  padding: 10px 14px;
+}
+
+.tut-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.tut-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--cyan);
+}
+
+.tut-skip {
+  background: transparent;
+  border: 1px solid var(--border-hi);
+  color: var(--muted);
+  font-size: 10.5px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+.tut-skip:hover {
+  color: var(--text);
+  border-color: var(--cyan);
+}
+
+.tut-guide {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.tut-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 7px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tut-progress {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.tut-unlock {
+  font-size: 11px;
+  color: #9dd4ce;
+}
+
+.tut-dots {
+  display: inline-flex;
+  gap: 4px;
+  margin-right: 8px;
+  vertical-align: middle;
+}
+
+.tut-dot {
+  width: 6px;
+  height: 6px;
+  background: #2c3e69;
+  display: inline-block;
+}
+
+.tut-dot.done { background: var(--green); }
+.tut-dot.now { background: var(--cyan); }
+
+.dock-minimal-hint {
+  text-align: center;
+  padding: 8px 10px;
+  color: #c8daf8;
+  font-size: 12px;
+  background: rgba(14, 22, 42, 0.85);
+  border: 1px solid var(--border);
+}
+
+.action-row.cols-1 { grid-template-columns: 1fr; max-width: 320px; margin: 0 auto; }
+.action-row.cols-3 { grid-template-columns: repeat(3, 1fr); }
+
+.tab-btn.locked {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sector-card.locked {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.welcome-launch {
+  max-width: 540px;
+  margin: 0 auto;
+}
+
+@keyframes gentlePulse {
+  0% { box-shadow: 0 0 0 0 rgba(107, 227, 212, 0.55); }
+  70% { box-shadow: 0 0 0 8px rgba(107, 227, 212, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(107, 227, 212, 0); }
+}
+
+.tutorial-pulse {
+  border-color: var(--cyan) !important;
+  animation: gentlePulse 2s ease-out infinite;
+}
+
+@media (max-width: 960px) {
+  .tutorial-hud {
+    top: auto;
+    bottom: 138px;
+    width: min(460px, calc(100vw - 24px));
+  }
+}
+
 @media (max-width: 780px) {
   .two-col { grid-template-columns: 1fr; }
   .action-row { grid-template-columns: repeat(2, 1fr); }

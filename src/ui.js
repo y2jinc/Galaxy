@@ -1,4 +1,12 @@
-import { HULLS, MODULES, LOOT_ITEMS, SECTORS, PRESETS, COMMUNITY_LEVELS } from './data.js';
+import {
+  HULLS,
+  MODULES,
+  LOOT_ITEMS,
+  SECTORS,
+  PRESETS,
+  COMMUNITY_LEVELS,
+  TUTORIAL_STEPS,
+} from './data.js';
 import { audio } from './audio.js';
 
 export class GameUI {
@@ -8,6 +16,7 @@ export class GameUI {
     this.activeTab = 'launch';
     this.selectedSectorId = sim.profile.sectorId;
     this.lastLogSignature = '';
+    this.lastTutSignature = '';
     this.wasDocked = null;
 
     this.el = {
@@ -31,13 +40,19 @@ export class GameUI {
       valCargo: document.getElementById('val-cargo'),
       status: document.getElementById('hud-status'),
 
+      rightCol: document.getElementById('hud-right-col'),
       commsLog: document.getElementById('comms-log'),
+      tutorialHud: document.getElementById('tutorial-hud'),
       toast: document.getElementById('toast-banner'),
       warpOverlay: document.getElementById('warp-overlay'),
       warpLabel: document.getElementById('warp-label'),
       warpFill: document.getElementById('warp-fill'),
 
+      presetRow: document.getElementById('preset-row'),
       presetButtons: document.getElementById('preset-buttons'),
+      safetyGroup: document.getElementById('safety-group'),
+      dockMinimalHint: document.getElementById('dock-minimal-hint'),
+      actionRow: document.getElementById('action-row'),
       chkAutoHp: document.getElementById('chk-auto-hp'),
       chkAutoFull: document.getElementById('chk-auto-full'),
       actMode: document.getElementById('act-mode'),
@@ -52,9 +67,12 @@ export class GameUI {
       actWarpSub: document.getElementById('act-warp-sub'),
 
       stationModal: document.getElementById('station-modal'),
+      stationTutorial: document.getElementById('station-tutorial'),
       stationBody: document.getElementById('station-body'),
       stationCredits: document.getElementById('station-credits'),
       inputCallsign: document.getElementById('input-callsign'),
+      tabHangar: document.getElementById('tab-hangar'),
+      tabCommunity: document.getElementById('tab-community'),
     };
 
     this.bindEvents();
@@ -108,28 +126,38 @@ export class GameUI {
 
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        this.activeTab = btn.dataset.tab;
-        this.renderStation();
+        const unlocks = this.sim.getUnlocks();
+        const tab = btn.dataset.tab;
+        if (tab === 'hangar' && !unlocks.hangar) return;
+        if (tab === 'community' && !unlocks.community) return;
+        this.switchStationTab(tab);
       });
     });
 
-    // Keyboard shortcuts 1~4
+    // Keyboard shortcuts 1~4 (respecting progressive unlocks)
     window.addEventListener('keydown', (e) => {
       if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
       if (this.sim.docked) return;
-      if (e.key === '1') {
+      const unlocks = this.sim.getUnlocks();
+      if (e.key === '1' && unlocks.modesAndSkills) {
         this.sim.cycleMode();
         this.renderPresetButtons();
-      } else if (e.key === '2') {
+      } else if (e.key === '2' && unlocks.modesAndSkills) {
         this.sim.triggerSkill();
-      } else if (e.key === '3') {
+      } else if (e.key === '3' && unlocks.beacon) {
         this.sim.triggerBeacon();
-      } else if (e.key === '4') {
+      } else if (e.key === '4' && unlocks.warp) {
         this.sim.toggleWarp();
       }
     });
+  }
+
+  switchStationTab(tab) {
+    this.activeTab = tab;
+    document.querySelectorAll('.tab-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === tab);
+    });
+    this.renderStation();
   }
 
   renderPresetButtons() {
@@ -147,18 +175,57 @@ export class GameUI {
     }
   }
 
+  buildTutorialCardHTML(info) {
+    const dots = TUTORIAL_STEPS.map((st) => {
+      const cls = st.step < info.step ? 'done' : st.step === info.step ? 'now' : '';
+      return `<i class="tut-dot ${cls}"></i>`;
+    }).join('');
+
+    return `
+      <div class="tut-top">
+        <div class="tut-title"><span class="tut-dots">${dots}</span>관제사 안내 · ${info.title}</div>
+        <button class="tut-skip" data-action="skip-tutorial">건너뛰기 (전체 개방)</button>
+      </div>
+      <div class="tut-guide">${info.guide}</div>
+      <div class="tut-footer">
+        <span class="tut-progress">${info.progressText || ''}</span>
+        <span class="tut-unlock">🔓 ${info.unlockHint}${info.reward > 0 ? ` (+${info.reward} CR)` : ''}</span>
+      </div>
+    `;
+  }
+
+  attachSkipHandler(container) {
+    const btn = container.querySelector('[data-action="skip-tutorial"]');
+    if (btn) {
+      btn.addEventListener('click', () => {
+        this.sim.skipTutorial();
+        this.lastTutSignature = '';
+        this.renderPresetButtons();
+        this.renderStation();
+      });
+    }
+  }
+
   updateHUD() {
     const sim = this.sim;
     const p = sim.player;
     const stats = sim.getPlayerDerivedStats();
+    const unlocks = sim.getUnlocks();
+    const tutInfo = sim.getTutorialInfo();
+    const step = sim.profile.tutorialStep;
 
-    // Top bar
+    // Top bar (progressive visibility)
     this.el.sectorBadge.textContent = `${sim.sector.name} ${sim.sector.stars}`;
     const aiCount = sim.ships.length;
     const totalCount = aiCount + (sim.docked ? 0 : 1);
     this.el.popBadge.textContent = `👥 섹터 함선: ${totalCount} (AI ${aiCount}${sim.docked ? '' : ' + 나'})`;
     this.el.commBadge.textContent = `🛰 정거장 Lv.${sim.getCommunityLevel()}`;
+    this.el.commBadge.classList.toggle('hidden', !unlocks.community);
+    this.el.btnOpenDock.classList.toggle('hidden', !sim.docked && !unlocks.warp);
     this.el.btnOpenDock.textContent = sim.docked ? '🛰 도크 열림' : '🌀 워프 귀환';
+
+    // Radar & Comms column (unlocks at Step 5)
+    this.el.rightCol.classList.toggle('hidden', !unlocks.radar);
 
     // Ship Card
     this.el.callsign.textContent = sim.profile.callsign;
@@ -182,6 +249,19 @@ export class GameUI {
       this.el.status.textContent = p.statusText;
     }
 
+    // In-Space Tutorial Card
+    if (!sim.docked && tutInfo) {
+      const tutSig = `${tutInfo.step}|${tutInfo.progressText}`;
+      if (tutSig !== this.lastTutSignature) {
+        this.lastTutSignature = tutSig;
+        this.el.tutorialHud.innerHTML = this.buildTutorialCardHTML(tutInfo);
+        this.attachSkipHandler(this.el.tutorialHud);
+      }
+      this.el.tutorialHud.classList.remove('hidden');
+    } else {
+      this.el.tutorialHud.classList.add('hidden');
+    }
+
     // Comms log (re-render only on change)
     const sig = sim.logs.map((l) => l.id).join(',');
     if (sig !== this.lastLogSignature) {
@@ -191,9 +271,10 @@ export class GameUI {
         .join('');
     }
 
-    // Toast
+    // Toast (shift slightly below tutorial HUD when tutorial active)
     if (sim.toast) {
       this.el.toast.textContent = sim.toast.text;
+      this.el.toast.style.top = !sim.docked && tutInfo ? '156px' : '54px';
       this.el.toast.classList.remove('hidden');
     } else {
       this.el.toast.classList.add('hidden');
@@ -212,7 +293,32 @@ export class GameUI {
       this.el.warpOverlay.classList.add('hidden');
     }
 
-    // Bottom 4 Action Buttons
+    // Progressive Bottom Dock visibility & highlights
+    this.el.presetRow.classList.toggle('hidden', !unlocks.modesAndSkills);
+    this.el.safetyGroup.classList.toggle('hidden', !unlocks.autoSafety);
+
+    const showAnyAction = unlocks.warp;
+    this.el.dockMinimalHint.classList.toggle('hidden', showAnyAction);
+    this.el.actionRow.classList.toggle('hidden', !showAnyAction);
+
+    this.el.actMode.classList.toggle('hidden', !unlocks.modesAndSkills);
+    this.el.actSkill.classList.toggle('hidden', !unlocks.modesAndSkills);
+    this.el.actBeacon.classList.toggle('hidden', !unlocks.beacon);
+    this.el.actWarp.classList.toggle('hidden', !unlocks.warp);
+
+    const visibleCount =
+      (unlocks.modesAndSkills ? 2 : 0) + (unlocks.beacon ? 1 : 0) + (unlocks.warp ? 1 : 0);
+    this.el.actionRow.classList.toggle('cols-1', visibleCount === 1);
+    this.el.actionRow.classList.toggle('cols-3', visibleCount === 3);
+
+    // Gentle pulse highlights on current tutorial target buttons
+    const flags = sim.profile.tutorialFlags;
+    this.el.actWarp.classList.toggle('tutorial-pulse', !sim.docked && step === 2 && !(p && p.warpActive));
+    this.el.actMode.classList.toggle('tutorial-pulse', !sim.docked && step === 5 && !flags.switchedMode);
+    this.el.actSkill.classList.toggle('tutorial-pulse', !sim.docked && step === 5 && !flags.usedSkill);
+    this.el.actBeacon.classList.toggle('tutorial-pulse', !sim.docked && step === 6);
+
+    // Bottom 4 Action Button labels
     const presetObj = sim.getPresetObj();
     this.el.actModeTitle.textContent = `${presetObj.icon} 모드: ${presetObj.label}`;
     this.el.actSkillTitle.textContent = `⚡ ${stats.utility.skillName}`;
@@ -248,18 +354,46 @@ export class GameUI {
       this.wasDocked = sim.docked;
       this.el.stationModal.classList.toggle('hidden', !sim.docked);
       if (sim.docked) {
-        this.activeTab = 'launch';
-        document.querySelectorAll('.tab-btn').forEach((b) => {
-          b.classList.toggle('active', b.dataset.tab === 'launch');
-        });
-        this.renderStation();
+        this.switchStationTab('launch');
       }
     }
   }
 
   renderStation() {
     const sim = this.sim;
+    const unlocks = sim.getUnlocks();
+    const tutInfo = sim.getTutorialInfo();
+    const step = sim.profile.tutorialStep;
+
     this.el.stationCredits.textContent = `${sim.profile.credits.toLocaleString()} CR`;
+
+    // Update tab lock states & gentle tutorial highlights
+    this.el.tabHangar.classList.toggle('locked', !unlocks.hangar);
+    this.el.tabHangar.textContent = unlocks.hangar ? '2. 선체 & 장비' : '🔒 2. 선체 & 장비';
+    this.el.tabHangar.classList.toggle(
+      'tutorial-pulse',
+      step === 4 && !sim.hasBoughtAnyUpgrade() && this.activeTab !== 'hangar'
+    );
+
+    const launchTabBtn = document.querySelector('.tab-btn[data-tab="launch"]');
+    if (launchTabBtn) {
+      launchTabBtn.classList.toggle(
+        'tutorial-pulse',
+        step === 4 && sim.hasBoughtAnyUpgrade() && this.activeTab !== 'launch'
+      );
+    }
+
+    this.el.tabCommunity.classList.toggle('locked', !unlocks.community);
+    this.el.tabCommunity.textContent = unlocks.community ? '3. 공동 프로젝트 & 기록' : '🔒 3. 공동 프로젝트 & 기록';
+
+    // Station tutorial guide header
+    if (tutInfo) {
+      this.el.stationTutorial.innerHTML = this.buildTutorialCardHTML(tutInfo);
+      this.el.stationTutorial.classList.remove('hidden');
+      this.attachSkipHandler(this.el.stationTutorial);
+    } else {
+      this.el.stationTutorial.classList.add('hidden');
+    }
 
     if (this.activeTab === 'launch') {
       this.renderLaunchTab();
@@ -272,9 +406,46 @@ export class GameUI {
 
   renderLaunchTab() {
     const sim = this.sim;
-    const mult = sim.getTradeMultiplier();
+    const unlocks = sim.getUnlocks();
+    const step = sim.profile.tutorialStep;
 
-    // Group unbanked cargo
+    // Step 0: Ultra-clean, welcoming First Launch view (no overwhelming panels!)
+    if (step === 0) {
+      const sec = SECTORS.tier1;
+      const stats = sim.getPlayerDerivedStats();
+      this.el.stationBody.innerHTML = `
+        <div class="welcome-launch">
+          <div class="card-box">
+            <h2>🚀 내 첫 우주선 준비 완료</h2>
+            <div class="sector-desc" style="margin-bottom:12px;">
+              현재 탑승 선체: <strong style="color:#6be3d4;">${stats.hull.name}</strong> (체력 ${stats.maxHp} · 실드 ${stats.maxShield} · 화물칸 ${stats.cargoCap})<br/>
+              출항하면 함선이 알아서 소행성을 찾아 채굴합니다. 천천히 지켜보며 기능을 하나씩 열어보세요!
+            </div>
+            <div class="sector-card selected" style="cursor:default;">
+              <div class="sector-top">
+                <span>${sec.name}</span>
+                <span style="color:#6be3d4">${sec.stars} ${sec.riskLabel}</span>
+              </div>
+              <div class="sector-desc">${sec.desc}</div>
+            </div>
+            <button id="btn-launch" class="primary-btn tutorial-pulse" style="margin-top:10px;">
+              🚀 첫 출항하기
+            </button>
+          </div>
+        </div>
+      `;
+      document.getElementById('btn-launch')?.addEventListener('click', () => {
+        sim.undock('tier1');
+        this.renderPresetButtons();
+      });
+      return;
+    }
+
+    if (!unlocks.advancedSectors) {
+      this.selectedSectorId = 'tier1';
+    }
+
+    const mult = sim.getTradeMultiplier();
     const counts = {};
     for (const id of sim.profile.unbankedCargo) {
       counts[id] = (counts[id] || 0) + 1;
@@ -307,17 +478,21 @@ export class GameUI {
         : `<div class="sector-desc">보유 중인 미정산 화물이 없습니다. 출항하여 광석과 잔해를 수집해 보세요!</div>`;
 
     const sectorHtml = Object.values(SECTORS)
-      .map(
-        (sec) => `
-        <div class="sector-card ${this.selectedSectorId === sec.id ? 'selected' : ''}" data-sector="${sec.id}">
+      .map((sec) => {
+        const locked = sec.tier > 1 && !unlocks.advancedSectors;
+        return `
+        <div class="sector-card ${this.selectedSectorId === sec.id ? 'selected' : ''} ${locked ? 'locked' : ''}" data-sector="${sec.id}" data-locked="${locked ? '1' : '0'}">
           <div class="sector-top">
-            <span>${sec.name}</span>
-            <span style="color:${sec.tier === 3 ? '#e86a73' : sec.tier === 2 ? '#f2c46d' : '#6be3d4'}">${sec.stars} ${sec.riskLabel}</span>
+            <span>${locked ? '🔒 ' : ''}${sec.name}</span>
+            <span style="color:${sec.tier === 3 ? '#e86a73' : sec.tier === 2 ? '#f2c46d' : '#6be3d4'}">${locked ? '튜토리얼 완료 시 해금' : `${sec.stars} ${sec.riskLabel}`}</span>
           </div>
           <div class="sector-desc">${sec.desc}</div>
-        </div>`
-      )
+        </div>`;
+      })
       .join('');
+
+    const pulseSell = step === 3 && totalVal > 0;
+    const pulseLaunch = step === 4 && sim.hasBoughtAnyUpgrade();
 
     this.el.stationBody.innerHTML = `
       ${summaryHtml}
@@ -325,7 +500,7 @@ export class GameUI {
         <div class="card-box">
           <h2>📦 미정산 화물 &amp; 정비</h2>
           <div class="cargo-list">${cargoHtml}</div>
-          <button id="btn-sell-all" class="secondary-btn" ${totalVal <= 0 ? 'disabled' : ''}>
+          <button id="btn-sell-all" class="secondary-btn ${pulseSell ? 'tutorial-pulse' : ''}" ${totalVal <= 0 ? 'disabled' : ''}>
             💰 화물 일괄 판매 (+${totalVal.toLocaleString()} CR${mult > 1 ? ', 무역 보너스 +10%' : ''})
           </button>
           <div style="margin-top:12px; padding-top:10px; border-top:1px solid #26365c;">
@@ -342,7 +517,7 @@ export class GameUI {
         <div class="card-box">
           <h2>🌌 출항할 성계 선택</h2>
           ${sectorHtml}
-          <button id="btn-launch" class="primary-btn" style="margin-top:8px;">
+          <button id="btn-launch" class="primary-btn ${pulseLaunch ? 'tutorial-pulse' : ''}" style="margin-top:8px;">
             🚀 ${SECTORS[this.selectedSectorId].name} 출항하기
           </button>
         </div>
@@ -361,6 +536,7 @@ export class GameUI {
 
     document.querySelectorAll('.sector-card').forEach((card) => {
       card.addEventListener('click', () => {
+        if (card.dataset.locked === '1') return;
         this.selectedSectorId = card.dataset.sector;
         this.renderStation();
       });
@@ -374,6 +550,7 @@ export class GameUI {
 
   renderHangarTab() {
     const sim = this.sim;
+    const needFirstBuy = sim.profile.tutorialStep === 4 && !sim.hasBoughtAnyUpgrade();
 
     const hullsHtml = Object.values(HULLS)
       .map((h) => {
@@ -409,13 +586,14 @@ export class GameUI {
             const owned = sim.profile.ownedModules[slot].includes(m.id);
             const equipped = sim.profile.equipped[slot] === m.id;
             const canBuy = sim.profile.credits >= m.price;
+            const highlightBuy = needFirstBuy && !owned && canBuy && m.price > 0 && m.price <= 260;
             return `
               <div class="shop-card ${equipped ? 'equipped' : ''}">
                 <div>
                   <div class="shop-title">${m.name}</div>
                   <div class="shop-desc" style="margin-top:4px;">${m.desc}</div>
                 </div>
-                <button class="secondary-btn btn-mod" data-slot="${slot}" data-mod="${m.id}" ${!owned && !canBuy ? 'disabled' : ''}>
+                <button class="secondary-btn btn-mod ${highlightBuy ? 'tutorial-pulse' : ''}" data-slot="${slot}" data-mod="${m.id}" ${!owned && !canBuy ? 'disabled' : ''}>
                   ${equipped ? '✔ 장착 중' : owned ? '장착하기' : `구매 (${m.price} CR)`}
                 </button>
               </div>`;
@@ -479,10 +657,17 @@ export class GameUI {
         <div class="stat-tile"><div class="stat-num">${st.piratesDefeated}</div><div class="stat-lbl">해적 격파</div></div>
         <div class="stat-tile"><div class="stat-num">${st.rescues}</div><div class="stat-lbl">조난 구조</div></div>
       </div>
-      <div style="margin-top:16px; text-align:right;">
+      <div style="margin-top:16px; display:flex; justify-content:flex-end; gap:8px;">
+        <button id="btn-restart-tut" class="icon-btn">튜토리얼 다시 시작</button>
         <button id="btn-reset-save" class="icon-btn" style="border-color:#e86a73; color:#f29aa1;">저장 데이터 초기화</button>
       </div>
     `;
+
+    document.getElementById('btn-restart-tut')?.addEventListener('click', () => {
+      sim.restartTutorial();
+      this.selectedSectorId = 'tier1';
+      this.switchStationTab('launch');
+    });
 
     document.getElementById('btn-reset-save')?.addEventListener('click', () => {
       if (window.confirm('정말 모든 진행도를 초기화할까요?')) {
@@ -490,7 +675,7 @@ export class GameUI {
         this.selectedSectorId = sim.profile.sectorId;
         this.el.inputCallsign.value = sim.profile.callsign;
         this.renderPresetButtons();
-        this.renderStation();
+        this.switchStationTab('launch');
       }
     });
   }
